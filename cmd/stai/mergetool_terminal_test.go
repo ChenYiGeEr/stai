@@ -169,6 +169,105 @@ func TestFixture_mergetool_no_tty_terminal(t *testing.T) {
 	})
 }
 
+func TestNoTTYRelativePathsStayTextConflicts(t *testing.T) {
+	repo := t.TempDir()
+	away := t.TempDir()
+	mergedBody := []byte("alpha\n<<<<<<< HEAD\nOURS\n=======\nTHEIRS\n>>>>>>> topic\n")
+	for name, body := range map[string][]byte{
+		"note_BASE_76466.txt":   []byte("alpha\nBASE\n"),
+		"note_LOCAL_76466.txt":  []byte("alpha\nOURS\n"),
+		"note_REMOTE_76466.txt": []byte("alpha\nTHEIRS\n"),
+		"note.txt":              mergedBody,
+	} {
+		if err := os.WriteFile(filepath.Join(repo, name), body, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	withWd(t, repo)
+	base, local, remote, merged, err := absoluteMergetoolPaths(
+		"./note_BASE_76466.txt", "./note_LOCAL_76466.txt", "./note_REMOTE_76466.txt", "note.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{base, local, remote, merged} {
+		if !filepath.IsAbs(p) || !strings.HasPrefix(p, repo) {
+			t.Fatalf("path %q is not absolute inside %s", p, repo)
+		}
+	}
+	cmd := mergetoolTerminalCommand("/bin/stai", base, local, remote, merged, "/status")
+	if strings.Contains(cmd, "./note_") || strings.Contains(cmd, "'note.txt'") {
+		t.Fatalf("command still has repo-relative paths:\n%s", cmd)
+	}
+	if !strings.Contains(cmd, shellQuote(merged)) {
+		t.Fatalf("command missing absolute merged path:\n%s", cmd)
+	}
+
+	// Terminal.app does not start in the repository.
+	withWd(t, away)
+	var buf bytes.Buffer
+	code := mergetool.Run(context.Background(), mergetool.Options{
+		Base: base, Local: local, Remote: remote, Merged: merged,
+		In:  bytes.NewReader([]byte("q\n")),
+		Out: &buf,
+		Advise: func(context.Context, mergetool.Hunk) (mergetool.Advice, error) {
+			return mergetool.Advice{}, os.ErrClosed
+		},
+	})
+	out := buf.String()
+	if strings.Contains(out, i18n.T("mergetool_kind_delete")) || strings.Contains(out, "删除冲突") {
+		t.Fatalf("text conflict classified as delete from outside the repo:\n%s", out)
+	}
+	if code != 1 || !bytes.Contains(mustReadPath(t, merged), []byte("<<<<<<<")) {
+		t.Fatalf("exit %d file %q\n%s", code, mustReadPath(t, merged), out)
+	}
+	if !strings.Contains(out, i18n.T("mergetool_hunk_header", 1, 1)) {
+		t.Fatalf("conflict UI missing:\n%s", out)
+	}
+
+	// A side that really is absent stays a delete conflict after absolutizing.
+	withWd(t, repo)
+	_, missingLocal, remote, merged, err := absoluteMergetoolPaths(
+		"./note_BASE_76466.txt", "./no-such-local.txt", "./note_REMOTE_76466.txt", "note.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := mustReadPath(t, merged)
+	stamp := freezeMerged(t, merged)
+	withWd(t, away)
+	buf.Reset()
+	code = mergetool.Run(context.Background(), mergetool.Options{
+		Base: base, Local: missingLocal, Remote: remote, Merged: merged,
+		In:  bytes.NewReader([]byte("aot\n")),
+		Out: &buf,
+		Advise: func(context.Context, mergetool.Hunk) (mergetool.Advice, error) {
+			t.Fatal("delete conflict must not ask the model")
+			return mergetool.Advice{}, nil
+		},
+	})
+	if code != 1 || !strings.Contains(buf.String(), i18n.T("mergetool_kind_delete")) {
+		t.Fatalf("real delete was not refused: exit %d\n%s", code, buf.String())
+	}
+	if !bytes.Equal(mustReadPath(t, merged), before) || !mustStat(t, merged).ModTime().Equal(stamp) {
+		t.Fatal("delete refusal wrote $MERGED")
+	}
+}
+
+func withWd(t *testing.T, dir string) {
+	t.Helper()
+	prev, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := os.Chdir(prev); err != nil {
+			t.Errorf("restore wd: %v", err)
+		}
+	})
+}
+
 func TestMergetoolTerminalCommandRecordsExit(t *testing.T) {
 	got := mergetoolTerminalCommand("/opt/stai bin/stai", "/base file", "/local", "/remote", "/merged", "/status file")
 	for _, part := range []string{

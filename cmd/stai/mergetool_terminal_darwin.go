@@ -23,6 +23,10 @@ func openMergetoolTerminal(ctx context.Context, base, local, remote, merged stri
 	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = resolved
 	}
+	base, local, remote, merged, err = absoluteMergetoolPaths(base, local, remote, merged)
+	if err != nil {
+		return 1, err
+	}
 	dir, err := os.MkdirTemp("", "stai-mergetool-")
 	if err != nil {
 		return 1, err

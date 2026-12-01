@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +23,36 @@ func stdinIsTerminal(r io.Reader) bool {
 		return false
 	}
 	return isTerminal(f.Fd())
+}
+
+// absoluteMergetoolPaths resolves paths against the parent process working
+// directory. git mergetool and SourceTree pass paths like ./note_LOCAL_76466.txt.
+// Terminal.app does not start in that directory, so the child must not see
+// those relative names. An empty path stays empty (a missing base is not a
+// delete). A path that does not exist is still made absolute, so a real
+// delete conflict stays missing.
+func absoluteMergetoolPaths(base, local, remote, merged string) (string, string, string, string, error) {
+	var err error
+	if base, err = absMergetoolPath(base); err != nil {
+		return "", "", "", "", err
+	}
+	if local, err = absMergetoolPath(local); err != nil {
+		return "", "", "", "", err
+	}
+	if remote, err = absMergetoolPath(remote); err != nil {
+		return "", "", "", "", err
+	}
+	if merged, err = absMergetoolPath(merged); err != nil {
+		return "", "", "", "", err
+	}
+	return base, local, remote, merged, nil
+}
+
+func absMergetoolPath(p string) (string, error) {
+	if p == "" {
+		return "", nil
+	}
+	return filepath.Abs(p)
 }
 
 // mergetoolTerminalCommand is the shell command Terminal.app runs. It sets
