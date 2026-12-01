@@ -185,20 +185,39 @@ func TestMergetoolTerminalCommandRecordsExit(t *testing.T) {
 			t.Fatalf("command %q missing %s", got, part)
 		}
 	}
-	script := mergetoolCommandScript("/opt/stai bin/stai", "/base file", "/local", "/remote", "/merged", "/status file")
-	if !strings.HasPrefix(script, "#!/bin/sh\n") {
-		t.Fatalf("script = %q", script)
+	doc := string(mergetoolTerminalDocument("/opt/stai bin/stai", "/base file", "/local", "/remote", "/merged", "/status file"))
+	if strings.HasPrefix(doc, "#!") || strings.Contains(doc, ".command") || strings.Contains(doc, "osascript") || strings.Contains(doc, "tell application") {
+		t.Fatalf("document is still an executable command or Apple event:\n%s", doc)
 	}
-	if strings.Contains(script, "osascript") || strings.Contains(script, "tell application") {
-		t.Fatalf("script still sends Apple events:\n%s", script)
+	if mergetoolTerminalDocumentName != "stai-mergetool.terminal" {
+		t.Fatalf("document name = %s", mergetoolTerminalDocumentName)
 	}
-	argv := terminalOpenArgv("/tmp/stai-mergetool.command")
-	if strings.Join(argv, " ") != "/usr/bin/open -a Terminal /tmp/stai-mergetool.command" {
+	for _, part := range []string{
+		"<key>type</key>",
+		"<string>Window Settings</string>",
+		"<key>CommandString</key>",
+		"<key>RunCommandAsShell</key>",
+		"<false/>",
+		"<key>shellExitAction</key>",
+		"<integer>2</integer>",
+		"STAI_MERGETOOL_TERMINAL=1",
+		shellQuote("/status file"),
+	} {
+		if !strings.Contains(doc, part) {
+			t.Fatalf("document missing %q\n%s", part, doc)
+		}
+	}
+	escaped := string(mergetoolTerminalDocument("/tmp/a&b", "/b", "/l", "/r", "/m", "/s"))
+	if strings.Contains(escaped, "/tmp/a&b") || !strings.Contains(escaped, "/tmp/a&amp;b") {
+		t.Fatalf("ampersand was not escaped:\n%s", escaped)
+	}
+	argv := terminalOpenArgv("/tmp/" + mergetoolTerminalDocumentName)
+	if strings.Join(argv, " ") != "/usr/bin/open -a Terminal /tmp/"+mergetoolTerminalDocumentName {
 		t.Fatalf("open argv = %#v", argv)
 	}
 	for _, arg := range argv {
-		if strings.Contains(arg, "osascript") || strings.Contains(arg, "tell application") {
-			t.Fatalf("open argv uses Apple events: %#v", argv)
+		if strings.Contains(arg, "osascript") || strings.Contains(arg, "tell application") || strings.HasSuffix(arg, ".command") {
+			t.Fatalf("open argv is not a Terminal settings document: %#v", argv)
 		}
 	}
 }

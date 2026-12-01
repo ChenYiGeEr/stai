@@ -9,11 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"unsafe"
 )
 
-// openMergetoolTerminal opens Terminal.app on a .command file and waits for
-// that session's exit code. It does not write $MERGED and does not send
-// Apple events to Terminal.
+// openMergetoolTerminal opens Terminal.app on a non-executable window-settings
+// file and waits for that session's exit code. It does not write $MERGED.
 func openMergetoolTerminal(ctx context.Context, base, local, remote, merged string) (int, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -28,16 +29,21 @@ func openMergetoolTerminal(ctx context.Context, base, local, remote, merged stri
 	}
 	defer os.RemoveAll(dir)
 	status := filepath.Join(dir, "status")
-	// .command is the extension Terminal.app executes when opened as a document.
-	scriptPath := filepath.Join(dir, "stai-mergetool.command")
-	body := mergetoolCommandScript(exe, base, local, remote, merged, status)
-	if err := os.WriteFile(scriptPath, []byte(body), 0o755); err != nil {
+	docPath := filepath.Join(dir, mergetoolTerminalDocumentName)
+	body := mergetoolTerminalDocument(exe, base, local, remote, merged, status)
+	if err := os.WriteFile(docPath, body, 0o644); err != nil {
 		return 1, err
 	}
-	if err := os.Chmod(scriptPath, 0o755); err != nil {
+	if err := os.Chmod(docPath, 0o644); err != nil {
 		return 1, err
 	}
-	argv := terminalOpenArgv(scriptPath)
+	// The file was just created by this process. SourceTree's quarantine is
+	// copied onto it at creation. Remove that attribute before Launch
+	// Services inspects the file. The user is not asked to run xattr.
+	if err := clearQuarantine(docPath); err != nil {
+		return 1, err
+	}
+	argv := terminalOpenArgv(docPath)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -51,4 +57,41 @@ func openMergetoolTerminal(ctx context.Context, base, local, remote, merged stri
 		return 1, fmt.Errorf("%s", msg)
 	}
 	return waitMergetoolStatus(ctx, status), nil
+}
+
+// clearQuarantine removes com.apple.quarantine from a file this process
+// just wrote. A missing attribute is success.
+func clearQuarantine(path string) error {
+	if err := removeXattr(path, "com.apple.quarantine"); err == nil {
+		return nil
+	}
+	cmd := exec.Command("/usr/bin/xattr", "-d", "com.apple.quarantine", path)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	msg := strings.TrimSpace(string(out))
+	if strings.Contains(msg, "No such xattr") {
+		return nil
+	}
+	if msg == "" {
+		msg = err.Error()
+	}
+	return fmt.Errorf("clear com.apple.quarantine: %s", msg)
+}
+
+func removeXattr(path, name string) error {
+	p, err := syscall.BytePtrFromString(path)
+	if err != nil {
+		return err
+	}
+	n, err := syscall.BytePtrFromString(name)
+	if err != nil {
+		return err
+	}
+	_, _, errno := syscall.Syscall(syscall.SYS_REMOVEXATTR, uintptr(unsafe.Pointer(p)), uintptr(unsafe.Pointer(n)), 0)
+	if errno == 0 || errno == syscall.ENOATTR {
+		return nil
+	}
+	return errno
 }

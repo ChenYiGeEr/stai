@@ -45,21 +45,65 @@ func mergetoolTerminalCommand(exe, base, local, remote, merged, status string) s
 	}, " ")
 }
 
-// mergetoolCommandScript is a Terminal .command file. Terminal.app executes
-// it as a document opened via Launch Services, so the window stays up for
-// the whole interactive session.
-func mergetoolCommandScript(exe, base, local, remote, merged, status string) string {
-	return "#!/bin/sh\n" + mergetoolTerminalCommand(exe, base, local, remote, merged, status) + "\n"
+// mergetoolTerminalDocumentName is what Launch Services opens. It is a
+// Terminal window-settings plist, mode 0644, not an executable .command.
+// SourceTree copies com.apple.quarantine onto files this process creates
+// (observed value 0081;…;Sourcetree;). Gatekeeper then refuses an unsigned
+// quarantined executable with only 「完成」 and 「移到废纸篓」.
+const mergetoolTerminalDocumentName = "stai-mergetool.terminal"
+
+// mergetoolTerminalDocument is a Terminal window-settings plist.
+// CommandString runs inside the user's shell. shellExitAction 2 asks
+// Terminal not to close the window when that command exits.
+func mergetoolTerminalDocument(exe, base, local, remote, merged, status string) []byte {
+	cmd := xmlText(mergetoolTerminalCommand(exe, base, local, remote, merged, status))
+	return []byte(`<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CommandString</key>
+	<string>` + cmd + `</string>
+	<key>ProfileCurrentVersion</key>
+	<real>2.07</real>
+	<key>RunCommandAsShell</key>
+	<false/>
+	<key>columnCount</key>
+	<integer>120</integer>
+	<key>name</key>
+	<string>stai mergetool</string>
+	<key>rowCount</key>
+	<integer>40</integer>
+	<key>shellExitAction</key>
+	<integer>2</integer>
+	<key>type</key>
+	<string>Window Settings</string>
+</dict>
+</plist>
+`)
 }
 
-// terminalOpenArgv launches Terminal.app on a .command file. This is
-// /usr/bin/open, not an Apple event such as `tell application "Terminal"`.
-// SourceTree-started stai is a separate process; Apple events to Terminal
-// are refused silently (osascript -1743) when that process has no Automation
-// grant, and the window flashes closed. Opening a document does not ask
-// Terminal to be controlled.
-func terminalOpenArgv(scriptPath string) []string {
-	return []string{"/usr/bin/open", "-a", "Terminal", scriptPath}
+func xmlText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// terminalOpenArgv asks Launch Services to open a document in Terminal.app.
+// It does not send `tell application "Terminal"`, which TCC denies with
+// Apple event -1743 when SourceTree started stai.
+func terminalOpenArgv(documentPath string) []string {
+	return []string{"/usr/bin/open", "-a", "Terminal", documentPath}
 }
 
 func readMergetoolStatus(path string) (int, bool) {
