@@ -119,7 +119,10 @@ uninstall 只删除带 `installed by stai` 标记的钩子和匹配 stai 的动�
 - 输出中严重度标签为大写 `[HIGH]` / `[MEDIUM]` / `[LOW]`；
 - 开启 `review.suggest_fixes`（默认 `true`）时，每条问题下方会追加一行
   `> 建议修改: ...`，给出具体修改思路；该建议会出现在 stdout 和报告文件中，
-  通知仍保持简洁摘要；
+  通知仍保持简洁摘要。模型若再附上一段能解析的统一 diff，建议下方会展示补丁预览，
+  并统计「可采纳 n 条」；只有单行思路、没有合法 diff 的条目不可自动采纳，审查不因此失败。
+  至少有一条可采纳补丁时，清单写入 `.git/stai-review-fixes.json`（不提交）。
+  `suggest_fixes = false` 时不出现补丁块，也不写该清单；
 - **SourceTree 动作默认带 `-no-color`**，输出窗口里是无色的纯文本；
   终端手动执行 `stai review` / `stai review-branch` 仍带颜色；
 - 通知与报告文件保持纯文本。
@@ -152,7 +155,7 @@ uninstall 只删除带 `installed by stai` 标记的钩子和匹配 stai 的动�
 
 `stai review` 还支持：
 
-- `-format json [-output result.json]`：输出结构化结果 `{"complete":bool,"error":string,"findings":[...]}`，供 CI / MCP / 脚本消费；指定 `-output` 时文件存 JSON、stdout 只打印一行摘要；
+- `-format json [-output result.json]`：输出结构化结果 `{"complete":bool,"error":string,"findings":[...]}`，供 CI / MCP / 脚本消费；finding 可带可选 `patch`，原有 `complete` / `error` / `severity` / `location` / `message` / `suggested_fix` 仍在。指定 `-output` 时文件存 JSON、stdout 只打印一行摘要；
 - `-resume <id>`：group 失败中断后，会话进度会记录在 `.git/stai-review-sessions.jsonl`（7 天 TTL），失败提示会给出 8 位短 ID，重跑时只审查剩余分组；
 - `-no-cache`、`-no-validate-locations`：单次跳过缓存 / 定位校验。
 
@@ -176,10 +179,20 @@ uninstall 只删除带 `installed by stai` 标记的钩子和匹配 stai 的动�
 - 其他行为与 `stai review` 一致：报告、通知、报告文件、严重度汇总。
 
 等价命令行：`stai review-branch`；`stai review-branch -strict` 本次严格模式。
+补丁清单与 `stai review` 共用 `.git/stai-review-fixes.json`；来源为 `review-branch` 时，
+`apply-fixes` 只改工作区，不自动 `git add`。
 
 `pre_push.strict = true` 时，`git push` 会自动触发分支审查：发现 **high**
 级问题则阻断 push，其余情况放行。默认关闭；AI 故障或解析失败绝不阻断 push。
 绕过方式：`STAI_DISABLE=1 git push ...` 或 `git push --no-verify`。
+
+#### 采纳审查补丁
+
+有 TTY 时，在审查之后运行 `stai apply-fixes`（可加仓库路径；`stai apply-fixes --dry-run` 只检查和预览）：
+
+- `a` 采纳当前条：来源是 `review` 时写入工作区并 `git add` 受影响路径；来源是 `review-branch` 时只改工作区；
+- `s` 跳过当前条；`p` 再看一次预览，不写文件；`q` 结束，已按 `a` 采纳的保留；
+- 没有 TTY 时不静默写入，打印原因并退出 1。本切片不为 `apply-fixes` 打开 Terminal，也不注册新的 SourceTree 动作。没有 `--all` / `--yes`。
 
 #### stash 信息生成（M3-C）
 

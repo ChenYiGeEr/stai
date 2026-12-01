@@ -138,7 +138,13 @@ Stage your changes, then run **Actions → Custom Actions → AI 审查改动**
 - Severity labels are uppercase `[HIGH]` / `[MEDIUM]` / `[LOW]`;
 - With `review.suggest_fixes` (default `true`) each finding is followed by a
   `> Suggested fix: ...` line; suggestions appear on stdout and in the
-  report file, while notifications stay concise;
+  report file, while notifications stay concise. If the model also attaches a
+  parseable unified diff, a patch preview is shown under that suggestion and
+  the report counts how many are adoptable. A one-line idea with no valid
+  diff is not auto-adoptable, and the review does not fail because of that.
+  When at least one patch is adoptable, the list is written to
+  `.git/stai-review-fixes.json` (not committed). With `suggest_fixes = false`
+  there is no patch block and no list;
 - SourceTree actions run with `-no-color` (plain text in the output window);
   run `stai review` / `stai review-branch` in a terminal for colored output;
 - Notifications and the report file stay plain text;
@@ -175,7 +181,7 @@ this run (exit code 1 on high-severity findings, scriptable).
 
 `stai review` also supports:
 
-- `-format json [-output result.json]`: structured output `{"complete":bool,"error":string,"findings":[...]}` for CI / MCP / scripts; with `-output` the JSON goes to the file and stdout gets a one-line summary;
+- `-format json [-output result.json]`: structured output `{"complete":bool,"error":string,"findings":[...]}` for CI / MCP / scripts. A finding may include an optional `patch`; `complete`, `error`, `severity`, `location`, `message`, and `suggested_fix` stay. With `-output` the JSON goes to the file and stdout gets a one-line summary;
 - `-resume <id>`: when a group fails, session progress is recorded in `.git/stai-review-sessions.jsonl` (7-day TTL) and the failure message shows an 8-char short ID; re-running with `-resume` reviews only the remaining groups;
 - `-no-cache`, `-no-validate-locations`: skip the cache / location validation for one run.
 
@@ -209,11 +215,28 @@ shortcut):
 
 CLI equivalent: `stai review-branch`; `stai review-branch -strict` for a
 strict run.
+The patch list shares `.git/stai-review-fixes.json` with `stai review`. When
+the source is `review-branch`, `apply-fixes` changes the worktree only and
+does not `git add`.
 
 With `pre_push.strict = true`, `git push` triggers a branch review
 automatically: **high**-severity findings block the push, everything else
 passes. Off by default; AI or parse failures never block a push.
 Bypass: `STAI_DISABLE=1 git push ...` or `git push --no-verify`.
+
+#### Apply review patches
+
+On a TTY, after a review, run `stai apply-fixes` (optional repo path;
+`stai apply-fixes --dry-run` only checks and previews):
+
+- `a` accepts the current entry. A `review` source writes the worktree and
+  `git add`s the affected paths; a `review-branch` source only changes the
+  worktree;
+- `s` skips the entry; `p` shows the preview again and writes nothing; `q`
+  stops and keeps entries already accepted with `a`;
+- Without a TTY, stai does not write silently: it prints the reason and
+  exits 1. This slice does not open Terminal for `apply-fixes`, and it does
+  not register a new SourceTree action. There is no `--all` or `--yes`.
 
 #### Stash message (M3-C)
 
