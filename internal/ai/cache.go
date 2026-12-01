@@ -30,7 +30,7 @@ type reviewCacheEntry struct {
 	Key       string    `json:"key"`
 	Findings  []Finding `json:"findings"`
 	Timestamp time.Time `json:"ts"`
-	MAC       string    `json:"mac,omitempty"` // HMAC-SHA256 of key+findings+timestamp
+	MAC       string    `json:"mac,omitempty"`    // HMAC-SHA256 of key+findings+timestamp
 	KeyID     string    `json:"key_id,omitempty"` // identifies which secret key was used
 }
 
@@ -268,6 +268,13 @@ func verifyMAC(repoRoot string, e *reviewCacheEntry) bool {
 // same effective review request. The inputs are JSON-serialized (no raw
 // separator concatenation), so field values containing "|" or other
 // separators cannot collide with a different input.
+func patchProtocol(suggestFixes bool) int {
+	if suggestFixes {
+		return 1
+	}
+	return 0
+}
+
 func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64, rules []string, suggestFixes, strict bool, lang string, deterministic, seed bool, groupMaxLines, maxChars int, validateLocations bool, ruleSets []config.ReviewRule, bundle bool) string {
 	input := struct {
 		DiffSHA256        string              `json:"diff_sha256"`
@@ -285,6 +292,10 @@ func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64,
 		ValidateLocations bool                `json:"validate_locations"`
 		RuleSets          []config.ReviewRule `json:"rule_sets"`
 		Bundle            bool                `json:"bundle"`
+		// PatchProtocol is set only when suggest_fixes is on, so a cache entry
+		// from before unified-diff suggestions is not reused as this run.
+		// suggest_fixes=false omits the field and keeps the previous key.
+		PatchProtocol int `json:"patch_protocol,omitempty"`
 	}{
 		DiffSHA256:        fmt.Sprintf("%x", sha256.Sum256(diff)),
 		Model:             model,
@@ -301,6 +312,7 @@ func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64,
 		ValidateLocations: validateLocations,
 		RuleSets:          ruleSets,
 		Bundle:            bundle,
+		PatchProtocol:     patchProtocol(suggestFixes),
 	}
 	b, err := json.Marshal(input)
 	if err != nil {

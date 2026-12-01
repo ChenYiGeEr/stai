@@ -1,0 +1,16 @@
+pre-commit on off high 0
+pre-commit on on high 1
+pre-commit on on medium 0
+pre-commit on on ai-error 0
+pre-commit off off high 0
+pre-commit off on high 1
+pre-commit off on medium 0
+pre-commit off on ai-error 0
+pre-push on off high 0
+pre-push on on high 1
+pre-push on on medium 0
+pre-push on on ai-error 0
+pre-push off off high 0
+pre-push off on high 1
+pre-push off on medium 0
+pre-push off on ai-error 0

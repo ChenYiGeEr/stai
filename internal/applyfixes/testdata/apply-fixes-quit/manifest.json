@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "first.txt",
+    "second.txt"
+  ],
+  "entries": [
+    {
+      "location": "first.txt:1",
+      "message": "accept then quit",
+      "suggested_fix": "QUIT-ACCEPTED",
+      "patch": "diff --git a/first.txt b/first.txt\n--- a/first.txt\n+++ b/first.txt\n@@ -1 +1 @@\n-quit-before\n+QUIT-ACCEPTED\n"
+    },
+    {
+      "location": "second.txt:1",
+      "message": "must not be written after quit",
+      "suggested_fix": "QUIT-SHOULD-NOT",
+      "patch": "diff --git a/second.txt b/second.txt\n--- a/second.txt\n+++ b/second.txt\n@@ -1 +1 @@\n-quit-later\n+QUIT-SHOULD-NOT\n"
+    }
+  ]
+}

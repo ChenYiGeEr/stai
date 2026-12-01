@@ -1,0 +1,3 @@
+apply-fixes
+split --apply
+mergetool

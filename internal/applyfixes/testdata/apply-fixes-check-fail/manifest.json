@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "half.txt",
+    "pair.txt",
+    "pair-bad.txt",
+    "later.txt"
+  ],
+  "entries": [
+    {
+      "location": "half.txt:1",
+      "message": "second hunk does not match",
+      "patch": "diff --git a/half.txt b/half.txt\n--- a/half.txt\n+++ b/half.txt\n@@ -1,2 +1,2 @@\n-line1\n+CHANGED-HUNK1\n line2\n@@ -3,2 +3,2 @@\n-no-such\n+CHANGED-HUNK2\n line4\n"
+    },
+    {
+      "location": "pair.txt:1",
+      "message": "second file does not match",
+      "patch": "diff --git a/pair.txt b/pair.txt\n--- a/pair.txt\n+++ b/pair.txt\n@@ -1 +1 @@\n-pair-before\n+PAIR-SHOULD-NOT\ndiff --git a/pair-bad.txt b/pair-bad.txt\n--- a/pair-bad.txt\n+++ b/pair-bad.txt\n@@ -1 +1 @@\n-context-does-not-match\n+PAIR-BAD-SHOULD-NOT\n"
+    },
+    {
+      "location": "later.txt:1",
+      "message": "this one still applies",
+      "suggested_fix": "LATER-ACCEPTED",
+      "patch": "diff --git a/later.txt b/later.txt\n--- a/later.txt\n+++ b/later.txt\n@@ -1 +1 @@\n-later-before\n+LATER-ACCEPTED\n"
+    }
+  ]
+}

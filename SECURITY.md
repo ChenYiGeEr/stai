@@ -26,10 +26,10 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 
 - 未引入依赖漏洞扫描（govulncheck、Dependabot）。
 - 未提供本地 web viewer，因此没有相关 HTTP 安全边界（Host allowlist、CSP 等）。
-- 模型建议不得自动写入；只有用户明确选择后才写入。2026-11-12 文本冲突 mergetool 切片仅在 `a` / `o` / `t` / `e`（或编辑器保存）之后写 `$MERGED`。`auto_apply` 默认关闭且该切片不实现；若配置里出现该键，必须忽略。`apply-fixes` 与 `split --apply` 属已批准政策、留待后续切片，仍须用户明确选择。
-- Model suggestions are not written automatically; they are written only after an explicit user choice. The 2026-11-12 text-conflict mergetool slice writes `$MERGED` only after `a`, `o`, `t`, or `e` (or an editor save). `auto_apply` stays off and is not implemented in that slice; if the key appears in config it is ignored. `apply-fixes` and `split --apply` are approved policy left for later slices and still require an explicit user choice.
-- 生成类结果仍走剪贴板加通知。钩子只建议，绝不自动改文件或拆分提交。AI 故障不阻断提交或推送。2026-11-12 切片不把 mergetool 接到任何钩子上。
-- Generated results still go to the clipboard plus a notification. Hooks only advise: they never change files or split commits on their own. An AI failure does not block commit or push. That slice does not hook mergetool into any git hook.
+- 模型建议不得自动写入；只有用户明确选择后才写入。2026-11-12 文本冲突 mergetool 切片仅在 `a` / `o` / `t` / `e`（或编辑器保存）之后写 `$MERGED`。`apply-fixes` 已实现：只有用户在 `stai apply-fixes` 里对某一条按 `a` 之后才写入该条。`auto_apply` 仍默认关闭，2026-12-01 审查补丁切片不实现；若配置里出现该键，必须忽略。`split --apply` 仍留待后续切片，仍须用户明确选择。
+- Model suggestions are not written automatically; they are written only after an explicit user choice. The 2026-11-12 text-conflict mergetool slice writes `$MERGED` only after `a`, `o`, `t`, or `e` (or an editor save). `apply-fixes` is implemented: a patch is written only after the user presses `a` for that entry in `stai apply-fixes`. `auto_apply` stays off by default and is not implemented in the 2026-12-01 review-patches slice; if the key appears in config it is ignored. `split --apply` remains for a later slice and still requires an explicit user choice.
+- 生成类结果仍走剪贴板加通知。钩子只建议，绝不自动改文件或拆分提交，也不得调用 `apply-fixes`。AI 故障不阻断提交或推送。2026-11-12 切片不把 mergetool 接到任何钩子上。
+- Generated results still go to the clipboard plus a notification. Hooks only advise: they never change files or split commits on their own, and they must not call `apply-fixes`. An AI failure does not block commit or push. The 2026-11-12 slice does not hook mergetool into any git hook.
 
 ## 报告问题 / Reporting issues
 

@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "keep.txt"
+  ],
+  "entries": [
+    {
+      "location": "keep.txt:1",
+      "message": "change",
+      "suggested_fix": "after",
+      "patch": "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-before\n+APPLIED-NOT-TTY\n"
+    }
+  ]
+}

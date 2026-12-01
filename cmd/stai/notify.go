@@ -8,6 +8,9 @@ import (
 	"stai/internal/i18n"
 )
 
+// notifyFn is the notification sink. Tests replace it; production calls notify.
+var notifyFn = notify
+
 // notify shows a macOS notification. Best-effort: a failure must never
 // break the workflow.
 func notify(title, subtitle, body string) {

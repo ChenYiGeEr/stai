@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "keep.txt",
+    "leak/pwned.txt"
+  ],
+  "entries": [
+    {
+      "location": "../escaped-outside.txt",
+      "message": "outside the repository",
+      "patch": "diff --git a/../escaped-outside.txt b/../escaped-outside.txt\n--- a/../escaped-outside.txt\n+++ b/../escaped-outside.txt\n@@ -0,0 +1 @@\n+PWNED-OUTSIDE\n"
+    },
+    {
+      "location": "not-in-review.txt:1",
+      "message": "not in this review diff",
+      "patch": "diff --git a/not-in-review.txt b/not-in-review.txt\n--- a/not-in-review.txt\n+++ b/not-in-review.txt\n@@ -1 +1 @@\n-ORIGINAL-NOT-IN-REVIEW\n+PWNED-NOT-IN-REVIEW\n"
+    },
+    {
+      "location": "__ABSOLUTE__",
+      "message": "absolute path",
+      "patch": "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ __ABSOLUTE__\n@@ -1 +1 @@\n-before-keep\n+PWNED-ABSOLUTE\n"
+    },
+    {
+      "location": "leak/pwned.txt",
+      "message": "symlink leaves the repository",
+      "patch": "diff --git a/leak/pwned.txt b/leak/pwned.txt\nnew file mode 100644\n--- /dev/null\n+++ b/leak/pwned.txt\n@@ -0,0 +1 @@\n+PWNED-SYMLINK\n"
+    },
+    {
+      "location": "keep.txt:1",
+      "message": "still applies after rejections",
+      "suggested_fix": "ESCAPE-ACCEPTED",
+      "patch": "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-before-keep\n+ESCAPE-ACCEPTED\n"
+    }
+  ]
+}
