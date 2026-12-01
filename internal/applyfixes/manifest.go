@@ -1,9 +1,9 @@
-// Package applyfixes implements `stai apply-fixes`.
+// Package applyfixes implements `stai apply-fixes` and the on-disk review
+// manifest it reads.
 //
-// The manifest at .git/stai-review-fixes.json is read, never written, and
-// never committed. This group does not teach `stai review` to produce that
-// file; callers (and the proof fixtures) write a slice-compliant manifest
-// themselves. auto_apply is not read.
+// The manifest lives at .git/stai-review-fixes.json. `stai review` and
+// `stai review-branch` write it; this package also reads it. It is never
+// committed. auto_apply is not read.
 package applyfixes
 
 import (
@@ -83,3 +83,73 @@ func loadManifest(path string) (Manifest, error) {
 
 // errNotDiff marks text that is not an adoptable unified diff.
 var errNotDiff = errors.New("not a unified diff")
+
+// IsUnifiedDiff reports whether patch parses as a unified diff. A diff whose
+// paths are outside the worktree still counts: apply-fixes skips those later.
+func IsUnifiedDiff(patch string) bool {
+	_, err := parseUnified(patch)
+	return err == nil
+}
+
+// DiffFiles lists the repo-relative paths a review diff touches. The names
+// match the paths apply-fixes compares against the manifest file list.
+func DiffFiles(diff string) []string {
+	parsed, err := parseUnified(diff)
+	if err != nil {
+		return []string{}
+	}
+	if parsed.paths == nil {
+		return []string{}
+	}
+	return parsed.paths
+}
+
+// WriteManifest replaces .git/stai-review-fixes.json with m. An empty entry
+// list removes the file so a previous run cannot be read as this one.
+func WriteManifest(repo string, m Manifest) error {
+	if len(m.Entries) == 0 {
+		return ClearManifest(repo)
+	}
+	if err := m.validate(); err != nil {
+		return err
+	}
+	path, err := manifestFile(repo)
+	if err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
+}
+
+// ClearManifest removes a leftover manifest. A missing file is not an error.
+func ClearManifest(repo string) error {
+	path, err := manifestFile(repo)
+	if err != nil {
+		return err
+	}
+	err = os.Remove(path)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func manifestFile(repo string) (string, error) {
+	gdir, err := absoluteGitDir(repo)
+	if err != nil {
+		return "", err
+	}
+	return manifestPath(gdir), nil
+}

@@ -68,6 +68,8 @@ var zhCN = map[string]string{
 	// review output
 	"review_ok":                  "OK 未发现问题",
 	"review_fix_label":           "> 建议修改: ",
+	"review_patch_preview":       "补丁预览:",
+	"review_adoptable_count":     "可采纳 %d 条",
 	"review_summary":             "high %d,medium %d,low %d,未归类 %d",
 	"review_subtitle_done":       "审查完成",
 	"review_subtitle_file":       "审查完成,报告已写入文件",
@@ -326,6 +328,8 @@ Disable hooks without uninstalling: STAI_DISABLE=1
 
 	"review_ok":                  "OK — no issues found",
 	"review_fix_label":           "> Suggested fix: ",
+	"review_patch_preview":       "Patch preview:",
+	"review_adoptable_count":     "adoptable %d",
 	"review_summary":             "high %d, medium %d, low %d, unclassified %d",
 	"review_subtitle_done":       "Review done",
 	"review_subtitle_file":       "Review done, report written to file",

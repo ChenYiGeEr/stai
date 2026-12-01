@@ -763,6 +763,44 @@ func TestParseReviewExtractsFix(t *testing.T) {
 	}
 }
 
+func TestParseReviewAttachesUnifiedDiff(t *testing.T) {
+	raw := "" +
+		"[LOW] keep.txt:1 - only an idea\n" +
+		"> 建议修改: 想一下命名\n" +
+		"[MEDIUM] keep.txt:2 - real bug\n" +
+		"> 建议修改: 改成 after\n" +
+		"diff --git a/keep.txt b/keep.txt\n" +
+		"--- a/keep.txt\n" +
+		"+++ b/keep.txt\n" +
+		"@@ -1,3 +1,3 @@\n" +
+		" alpha\n" +
+		"-before\n" +
+		"+after\n" +
+		" omega\n"
+	findings, bad := parseReviewMode(raw, true)
+	if len(bad) != 0 || len(findings) != 2 {
+		t.Fatalf("findings=%+v bad=%v", findings, bad)
+	}
+	if findings[0].SuggestedFix != "想一下命名" || findings[0].Patch != "" {
+		t.Fatalf("one-line finding was treated as adoptable: %+v", findings[0])
+	}
+	if findings[1].SuggestedFix != "改成 after" || !strings.Contains(findings[1].Patch, "\n+after\n") {
+		t.Fatalf("adoptable finding = %+v", findings[1])
+	}
+	if !strings.Contains(findings[1].Patch, "\n alpha\n") {
+		t.Fatalf("context space was lost: %q", findings[1].Patch)
+	}
+	// A block that is not a unified diff stays a one-line suggestion.
+	plain, bad := parseReviewMode("[LOW] a.go:1 - x\n> 建议修改: idea\n--- not a diff\n", true)
+	if len(plain) != 1 || plain[0].Patch != "" || plain[0].SuggestedFix != "idea" || len(bad) != 0 {
+		t.Fatalf("invalid diff should not fail the parse: findings=%+v bad=%v", plain, bad)
+	}
+	off, _ := parseReviewMode(raw, false)
+	if off[0].Patch != "" || off[1].Patch != "" {
+		t.Fatal("suggest_fixes off must not collect a patch")
+	}
+}
+
 func TestChatPassesTemperature(t *testing.T) {
 	var got float64 = -1
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -921,7 +959,7 @@ func TestParseReviewAcceptsEnglishNoIssues(t *testing.T) {
 func TestReviewPromptAssemblyEnglish(t *testing.T) {
 	setLang(t, "en")
 	p := reviewPrompt([]string{"rule one"}, true, true)
-	for _, want := range []string{"Go-specific focus", "rule one", "Suggested fix", "Precision beats recall"} {
+	for _, want := range []string{"Go-specific focus", "rule one", "Suggested fix", "unified diff", "Precision beats recall"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prompt missing %q:\n%s", want, p)
 		}

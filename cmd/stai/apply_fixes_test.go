@@ -106,7 +106,7 @@ func TestApplyFixesNotARepo(t *testing.T) {
 }
 
 func TestHooksAndMCPDoNotCallApplyFixes(t *testing.T) {
-	for _, name := range []string{"hook_cmds.go", "mcp.go", "install_cmds.go", "mergetool.go", "review_cmds.go", "review_loop_gen.go"} {
+	for _, name := range []string{"hook_cmds.go", "mcp.go", "install_cmds.go", "mergetool.go", "review_loop_gen.go"} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)
@@ -114,6 +114,13 @@ func TestHooksAndMCPDoNotCallApplyFixes(t *testing.T) {
 		if bytes.Contains(b, []byte("apply-fixes")) || bytes.Contains(b, []byte("applyfixes")) || bytes.Contains(b, []byte("stai-review-fixes")) {
 			t.Fatalf("%s must not call apply-fixes or write the review manifest", name)
 		}
+	}
+	b, err := os.ReadFile("review_cmds.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(b, []byte("apply-fixes")) || bytes.Contains(b, []byte("cmdApplyFixes")) {
+		t.Fatal("review must write the manifest without invoking apply-fixes")
 	}
 }
 

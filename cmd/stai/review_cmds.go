@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"stai/internal/ai"
+	"stai/internal/applyfixes"
 	"stai/internal/config"
 	"stai/internal/git"
 	"stai/internal/i18n"
@@ -68,6 +69,7 @@ func cmdReview(args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	findings, err := generateReview(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag)
+	syncReviewManifest(cfg, repoDir, "review", diff, findings)
 	var code int
 	if *formatFlag == "json" {
 		code = presentReviewJSON(findings, err, *outputFlag, "review")
@@ -176,7 +178,19 @@ const colorReset = "\033[0m"
 // When color is true, severity labels get ANSI color codes (suitable for
 // terminal and SourceTree's full-output window). includeFixes controls whether
 // SuggestedFix lines are printed (yes for stdout/report, no for notifications).
+// Patch previews are not included. Hooks and review-loop-gen use this form so
+// their existing report text does not grow a diff.
 func renderFindings(findings []ai.Finding, color, includeFixes bool) string {
+	return renderFindingsMode(findings, color, includeFixes, false)
+}
+
+// renderReviewReport is the stdout and report-file form. When showPatches is
+// set, a parsed unified diff is printed under the one-line suggestion.
+func renderReviewReport(findings []ai.Finding, color, showPatches bool) string {
+	return renderFindingsMode(findings, color, true, showPatches)
+}
+
+func renderFindingsMode(findings []ai.Finding, color, includeFixes, showPatches bool) string {
 	if len(findings) == 0 {
 		return i18n.T("review_ok") + "\n"
 	}
@@ -200,8 +214,28 @@ func renderFindings(findings []ai.Finding, color, includeFixes bool) string {
 		if includeFixes && f.SuggestedFix != "" {
 			fmt.Fprintf(&b, "  %s%s\n", i18n.T("review_fix_label"), f.SuggestedFix)
 		}
+		if showPatches && strings.TrimSpace(f.Patch) != "" {
+			fmt.Fprintf(&b, "  %s\n", i18n.T("review_patch_preview"))
+			for _, line := range strings.Split(strings.TrimRight(f.Patch, "\n"), "\n") {
+				fmt.Fprintf(&b, "  %s\n", line)
+			}
+		}
 	}
 	return b.String()
+}
+
+func adoptableCount(findings []ai.Finding) int {
+	n := 0
+	for _, f := range findings {
+		if strings.TrimSpace(f.Patch) != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func adoptableLine(findings []ai.Finding) string {
+	return i18n.T("review_adoptable_count", adoptableCount(findings))
 }
 
 // severitySummary counts findings per severity level.
@@ -239,13 +273,17 @@ func presentReview(cfg config.Config, repoDir string, findings []ai.Finding, err
 	if incomplete {
 		fmt.Fprintln(&b, yellowText(i18n.T("review_incomplete_header"), !noColor))
 	}
-	b.WriteString(renderFindings(findings, !noColor, true))
+	b.WriteString(renderReviewReport(findings, !noColor, cfg.Review.SuggestFixes))
+	if cfg.Review.SuggestFixes && len(findings) > 0 {
+		fmt.Fprintln(&b, adoptableLine(findings))
+	}
 	if incomplete {
 		fmt.Fprintln(&b, yellowText(fmt.Sprintf(i18n.T("review_incomplete_footer"), err), !noColor))
 	}
 	fmt.Print(b.String())
 
-	// Notifications must stay plain-text and concise.
+	// Notifications must stay plain-text and concise. They never include a
+	// patch diff. The adoptable count is a number only.
 	plainReport := renderFindings(findings, false, false)
 	notifBody := plainReport
 	subtitle := i18n.T("review_subtitle_done")
@@ -268,7 +306,10 @@ func presentReview(cfg config.Config, repoDir string, findings []ai.Finding, err
 	if incomplete {
 		notifBody = i18n.T("review_incomplete_header") + "\n" + notifBody
 	}
-	notify(cfg.Notify.Title, subtitle, notifBody)
+	if cfg.Review.SuggestFixes && len(findings) > 0 {
+		notifBody = notifBody + "\n" + adoptableLine(findings)
+	}
+	notifyFn(cfg.Notify.Title, subtitle, notifBody)
 
 	if incomplete {
 		logf("%s incomplete findings=%d high=%v error=%v", command, len(findings), ai.HasHigh(findings), err)
@@ -294,6 +335,7 @@ type reviewJSONFinding struct {
 	Location     string `json:"location,omitempty"`
 	Message      string `json:"message"`
 	SuggestedFix string `json:"suggested_fix,omitempty"`
+	Patch        string `json:"patch,omitempty"`
 }
 
 // reviewJSONOutput is the top-level JSON result of a review run.
@@ -316,6 +358,7 @@ func buildReviewJSONOutput(findings []ai.Finding, err error) reviewJSONOutput {
 			Location:     f.Location,
 			Message:      f.Message,
 			SuggestedFix: f.SuggestedFix,
+			Patch:        f.Patch,
 		})
 	}
 	return out
@@ -360,8 +403,12 @@ func writeReportFile(cfg config.Config, repoDir string, findings []ai.Finding) (
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	body := renderReviewReport(findings, false, cfg.Review.SuggestFixes)
+	if cfg.Review.SuggestFixes && len(findings) > 0 {
+		body += adoptableLine(findings) + "\n"
+	}
 	content := fmt.Sprintf(i18n.T("review_report_title")+"%s\n%s\n",
-		time.Now().Format("2006-01-02 15:04:05"), renderFindings(findings, false, true))
+		time.Now().Format("2006-01-02 15:04:05"), body)
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		return "", err
 	}
@@ -417,6 +464,7 @@ func cmdReviewBranch(args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	findings, err := generateReview(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag)
+	syncReviewManifest(cfg, repoDir, "review-branch", diff, findings)
 	var code int
 	if *formatFlag == "json" {
 		code = presentReviewJSON(findings, err, *outputFlag, "review-branch")
@@ -430,5 +478,52 @@ func cmdReviewBranch(args []string) {
 	if (*strictFlag || cfg.PrePush.Strict) && ai.HasHigh(findings) {
 		logf("review-branch blocked push (strict, high severity)")
 		os.Exit(1)
+	}
+}
+
+// syncReviewManifest writes .git/stai-review-fixes.json when this run parsed
+// at least one adoptable unified diff, and removes a leftover file otherwise.
+// suggest_fixes off never leaves a manifest behind. The review still only
+// reports: nothing here is applied to the worktree or the index.
+func syncReviewManifest(cfg config.Config, repoDir, command string, diff []byte, findings []ai.Finding) {
+	if command != "review" && command != applyfixes.SourceReviewBranch {
+		return
+	}
+	if !cfg.Review.SuggestFixes {
+		if err := applyfixes.ClearManifest(repoDir); err != nil {
+			logf("%s manifest clear: %v", command, err)
+		}
+		return
+	}
+	entries := make([]applyfixes.Entry, 0)
+	for _, f := range findings {
+		if strings.TrimSpace(f.Patch) == "" || !applyfixes.IsUnifiedDiff(f.Patch) {
+			continue
+		}
+		patch := f.Patch
+		if !strings.HasSuffix(patch, "\n") {
+			patch += "\n"
+		}
+		entries = append(entries, applyfixes.Entry{
+			Patch:        patch,
+			Location:     f.Location,
+			Message:      f.Message,
+			SuggestedFix: f.SuggestedFix,
+		})
+	}
+	if len(entries) == 0 {
+		if err := applyfixes.ClearManifest(repoDir); err != nil {
+			logf("%s manifest clear: %v", command, err)
+		}
+		return
+	}
+	err := applyfixes.WriteManifest(repoDir, applyfixes.Manifest{
+		Version: 1,
+		Source:  command,
+		Files:   applyfixes.DiffFiles(string(diff)),
+		Entries: entries,
+	})
+	if err != nil {
+		logf("%s manifest write: %v", command, err)
 	}
 }

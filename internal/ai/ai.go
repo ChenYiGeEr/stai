@@ -26,6 +26,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"stai/internal/applyfixes"
 	"stai/internal/config"
 	"stai/internal/i18n"
 )
@@ -439,7 +440,11 @@ type Finding struct {
 	Severity     string // "high", "medium", "low" — "" means an unparsed advisory line
 	Location     string // e.g. "internal/ai/ai.go:42"; may be empty
 	Message      string
-	SuggestedFix string // optional concrete fix/patch suggestion; may be empty
+	SuggestedFix string // optional one-line fix suggestion; may be empty
+	// Patch is a unified diff attached after the one-line suggestion.
+	// Empty means the finding is not auto-adoptable. omitempty keeps older
+	// cache entries byte-compatible.
+	Patch string `json:"patch,omitempty"`
 }
 
 // HasHigh reports whether any finding is high severity.
@@ -960,7 +965,7 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 	if err != nil {
 		return nil, fmt.Errorf("group %d/%d: %w", num, total, err)
 	}
-	findings, bad := parseReview(raw)
+	findings, bad := parseReviewMode(raw, p.SuggestFixes)
 
 	for attempt := 0; len(bad) > 0 && attempt < p.Retries; attempt++ {
 		fixHint := reviewRetryFixHint(p.SuggestFixes)
@@ -978,7 +983,7 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 		}
 		// Accumulate instead of overwriting: a model may answer the feedback
 		// with only the corrected lines, so round-1 findings must survive.
-		newFindings, newBad := parseReview(raw)
+		newFindings, newBad := parseReviewMode(raw, p.SuggestFixes)
 		findings = mergeFindings(findings, newFindings)
 		bad = newBad
 	}
@@ -1004,9 +1009,9 @@ func reviewRetryFixHint(suggestFixes bool) string {
 		return ""
 	}
 	if langIsEnglish() {
-		return ";if a finding has a suggested fix, output '> Suggested fix: ...' on the line right after it"
+		return ";if a finding has a suggested fix, output '> Suggested fix: ...' on the line right after it; an optional unified diff may follow that line, starting with diff --git and without a code fence"
 	}
-	return ";如某条问题有建议修改,请在该问题下一行输出 '> 建议修改: ...'"
+	return ";如某条问题有建议修改,请在该问题下一行输出 '> 建议修改: ...';可在该行之后另起一段以 diff --git 开头的统一 diff,不要代码围栏"
 }
 
 // reviewRetryLead returns the retry user-message template: %q takes the
@@ -1021,11 +1026,13 @@ func reviewRetryLead() string {
 
 const reviewFixInstruction = `对每条问题,如果改法不明显,请在紧接着的下一行给出具体修改建议,格式为:
 > 建议修改: <简要说明改哪一行、改成什么,或一段可直接参考的代码片段>
-要求:建议必须是单行文本,不要换行;如需表达多个点,用分号分隔在同一行内。如果改法显而易见(如简单的变量重命名),可以省略建议行。`
+要求:建议必须是单行文本,不要换行;如需表达多个点,用分号分隔在同一行内。如果改法显而易见(如简单的变量重命名),可以省略建议行。
+如果能给出可直接应用的修改,在建议行之后另起一段统一 diff:以 diff --git 开头,包含 --- / +++ 和 @@ 块,不要代码围栏,不要用空行把 diff 拆开。没有合法统一 diff 时只保留单行建议,不要编造 diff。`
 
 const reviewFixInstructionEN = `For each finding, if the fix is not obvious, give a concrete suggestion on the line immediately after it, in the form:
 > Suggested fix: <briefly state which line to change and to what, or a short code snippet to reference>
-Requirements: the suggestion must be a single line — no line breaks; use semicolons to separate multiple points on that one line. Omit the suggestion line when the fix is obvious (e.g. a simple rename).`
+Requirements: the suggestion must be a single line — no line breaks; use semicolons to separate multiple points on that one line. Omit the suggestion line when the fix is obvious (e.g. a simple rename).
+When you can offer a change that applies directly, put a unified diff after that suggestion line: start with diff --git, include --- / +++ and @@ hunks, no code fence, and no blank line inside the diff. If you do not have a valid unified diff, keep only the one-line suggestion and do not invent a diff.`
 
 // reviewPrompt assembles the system prompt: the base principles, a condensed
 // Go checklist when the group touches Go files, any project rules, and the
@@ -1359,17 +1366,25 @@ func (f Finding) line() string {
 }
 
 // mergeFindings appends findings that are not already present (exact line
-// match), preserving order.
+// match), preserving order. A later copy may fill in a one-line suggestion
+// or a unified diff the earlier copy did not have.
 func mergeFindings(existing, added []Finding) []Finding {
-	seen := make(map[string]bool, len(existing))
-	for _, f := range existing {
-		seen[f.line()] = true
+	seen := make(map[string]int, len(existing))
+	for i, f := range existing {
+		seen[f.line()] = i
 	}
 	for _, f := range added {
-		if !seen[f.line()] {
-			seen[f.line()] = true
-			existing = append(existing, f)
+		if i, ok := seen[f.line()]; ok {
+			if existing[i].SuggestedFix == "" && f.SuggestedFix != "" {
+				existing[i].SuggestedFix = f.SuggestedFix
+			}
+			if existing[i].Patch == "" && f.Patch != "" {
+				existing[i].Patch = f.Patch
+			}
+			continue
 		}
+		seen[f.line()] = len(existing)
+		existing = append(existing, f)
 	}
 	return existing
 }
@@ -1394,41 +1409,121 @@ func splitFixLine(line string) (body string, ok bool) {
 // A suggestion line is attached to a finding only when it directly
 // follows that finding's line — any blank or other line in between resets the
 // association, so a stray suggestion can never bind to the wrong finding.
+// Patches are not collected; that is the pre-slice behavior used when
+// suggest_fixes is off.
 func parseReview(raw string) (findings []Finding, bad []string) {
+	return parseReviewMode(raw, false)
+}
+
+// parseReviewMode is parseReview. When allowPatch is true, a unified diff
+// placed immediately after a finding or its one-line suggestion is kept on
+// that finding. A block that is not a unified diff is not adoptable and is
+// not turned into extra findings, so the review does not fail for it.
+func parseReviewMode(raw string, allowPatch bool) (findings []Finding, bad []string) {
 	s := cleanMessage(raw)
 	if s == "" || strings.EqualFold(s, "OK") || meansNoIssues(s) && !strings.Contains(s, "[") {
 		return nil, nil
 	}
+	lines := strings.Split(s, "\n")
 	lastIdx := -1
 	prevWasFinding := false
-	for _, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
+	afterFix := false
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
 		if line == "" {
 			prevWasFinding = false
+			afterFix = false
 			continue
 		}
 		if m := reviewFinding.FindStringSubmatch(line); m != nil {
-			f := Finding{
+			findings = append(findings, Finding{
 				Severity: strings.ToLower(m[1]),
 				Location: m[2],
 				Message:  strings.TrimSpace(m[3]),
-			}
-			findings = append(findings, f)
+			})
 			lastIdx = len(findings) - 1
 			prevWasFinding = true
+			afterFix = false
 			continue
 		}
 		if prevWasFinding {
 			if body, ok := splitFixLine(line); ok {
 				findings[lastIdx].SuggestedFix = body
 				prevWasFinding = false
+				afterFix = true
 				continue
 			}
 		}
+		if allowPatch && lastIdx >= 0 && (prevWasFinding || afterFix) && diffStart(line) {
+			patch, next := collectPatch(lines, i)
+			i = next - 1
+			prevWasFinding = false
+			afterFix = false
+			if applyfixes.IsUnifiedDiff(patch) {
+				findings[lastIdx].Patch = patch
+			}
+			continue
+		}
 		bad = append(bad, line)
 		prevWasFinding = false
+		afterFix = false
 	}
 	return findings, bad
+}
+
+func diffStart(line string) bool {
+	switch {
+	case strings.HasPrefix(line, "diff --git "):
+		return true
+	case strings.HasPrefix(line, "--- "):
+		return true
+	case strings.HasPrefix(line, "+++ "):
+		return true
+	case strings.HasPrefix(line, "```"):
+		return true
+	default:
+		return false
+	}
+}
+
+// collectPatch reads a unified diff starting at lines[start]. The returned
+// index is the first line the caller should examine next. Context lines keep
+// their leading space; only the caller's trimmed copy is used to detect the
+// start.
+func collectPatch(lines []string, start int) (string, int) {
+	var b strings.Builder
+	i := start
+	if strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+		i++
+		for i < len(lines) {
+			if strings.HasPrefix(strings.TrimSpace(lines[i]), "```") {
+				i++
+				break
+			}
+			b.WriteString(strings.TrimRight(lines[i], "\r"))
+			b.WriteByte('\n')
+			i++
+		}
+		return b.String(), i
+	}
+	for i < len(lines) {
+		raw := strings.TrimRight(lines[i], "\r")
+		trim := strings.TrimSpace(raw)
+		if trim == "" {
+			break
+		}
+		if i != start && reviewFinding.MatchString(trim) {
+			break
+		}
+		if i != start && strings.HasPrefix(trim, "```") {
+			i++
+			break
+		}
+		b.WriteString(raw)
+		b.WriteByte('\n')
+		i++
+	}
+	return b.String(), i
 }
 
 // meansNoIssues recognizes replies like "无问题" or "no issues found" that

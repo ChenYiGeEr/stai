@@ -1,6 +1,6 @@
 # 第 1 组 Proof：审查补丁 apply-fixes
 
-切片：`stai 绑定切片 2026-12-01：审查补丁`。所有者于 2026-12-01 17:22（Asia/Shanghai）批准。本交付只覆盖解锁顺序第 1 组：AC-2、AC-3、AC-4。
+切片：`stai 绑定切片 2026-12-01：审查补丁`。所有者于 2026-12-01 17:22（Asia/Shanghai）批准。本文件记录解锁顺序第 1 组：AC-2、AC-3、AC-4。AC-1 在同一分支的后续提交里实现，见 `docs/proofs/2026-12-01-review-patches-ac1.md`。这仍不是整份切片的官方 QA PASS。
 
 命令：`stai apply-fixes [repo]` 与 `stai apply-fixes --dry-run`。按键为 `a` `s` `p` `q`。清单路径是仓库内 `.git/stai-review-fixes.json`（测试写到临时仓库的 git 目录，不提交这个路径）。`a` 才写入当前条。来源 `review` 写入工作区并 `git add` 受影响路径。来源 `review-branch` 只改工作区。`s`、`q`、`--dry-run` 不写当前条。`q` 之前已经按 `a` 的保留。`git apply --check` 失败、路径在仓库外、或不在本次审查 diff 中：跳过该条，打印原因，后面的条目继续，不留半应用的文件。
 
