@@ -89,6 +89,8 @@ func main() {
 		cmdReview(args)
 	case "review-loop-gen":
 		cmdReviewLoopGen(args)
+	case "apply-fixes":
+		cmdApplyFixes(args)
 	case "mcp":
 		cmdMCP(args)
 	case "mergetool":
@@ -121,7 +123,7 @@ func usage() {
 		cmds  []string
 	}{
 		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "changelog"}},
-		{i18n.T("usage_group_review"), []string{"review", "review-branch", "review-loop-gen"}},
+		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes", "review-loop-gen"}},
 		{i18n.T("usage_group_explain"), []string{"explain"}},
 		{i18n.T("usage_group_setup"), []string{"install", "uninstall", "config", "doctor", "mcp", "version"}},
 		{i18n.T("usage_group_system"), []string{"hook", "mergetool"}},

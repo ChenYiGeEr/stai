@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "skip-me.txt",
+    "take-me.txt"
+  ],
+  "entries": [
+    {
+      "location": "skip-me.txt:1",
+      "message": "skip this entry",
+      "suggested_fix": "SKIP-SHOULD-NOT",
+      "patch": "diff --git a/skip-me.txt b/skip-me.txt\n--- a/skip-me.txt\n+++ b/skip-me.txt\n@@ -1 +1 @@\n-skip-before\n+SKIP-SHOULD-NOT\n"
+    },
+    {
+      "location": "take-me.txt:1",
+      "message": "accept this entry",
+      "suggested_fix": "SKIP-ACCEPTED",
+      "patch": "diff --git a/take-me.txt b/take-me.txt\n--- a/take-me.txt\n+++ b/take-me.txt\n@@ -1 +1 @@\n-take-before\n+SKIP-ACCEPTED\n"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "review",
+  "files": [
+    "one.txt",
+    "two.txt"
+  ],
+  "entries": [
+    {
+      "location": "one.txt:1",
+      "message": "dry-run must not write",
+      "suggested_fix": "DRY-ONE-SHOULD-NOT",
+      "patch": "diff --git a/one.txt b/one.txt\n--- a/one.txt\n+++ b/one.txt\n@@ -1 +1 @@\n-dry-before-one\n+DRY-ONE-SHOULD-NOT\n"
+    },
+    {
+      "location": "two.txt:1",
+      "message": "dry-run must not write",
+      "suggested_fix": "DRY-TWO-SHOULD-NOT",
+      "patch": "diff --git a/two.txt b/two.txt\n--- a/two.txt\n+++ b/two.txt\n@@ -1 +1 @@\n-dry-before-two\n+DRY-TWO-SHOULD-NOT\n"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "source": "review-branch",
+  "files": [
+    "keep.txt",
+    "other.txt"
+  ],
+  "entries": [
+    {
+      "location": "keep.txt:1",
+      "message": "accept into the worktree only",
+      "suggested_fix": "ACCEPTED-FROM-BRANCH",
+      "patch": "diff --git a/keep.txt b/keep.txt\n--- a/keep.txt\n+++ b/keep.txt\n@@ -1 +1 @@\n-before-keep\n+ACCEPTED-FROM-BRANCH\n"
+    },
+    {
+      "location": "other.txt:1",
+      "message": "do not accept this line",
+      "suggested_fix": "NOT-ACCEPTED-FROM-BRANCH",
+      "patch": "diff --git a/other.txt b/other.txt\n--- a/other.txt\n+++ b/other.txt\n@@ -1 +1 @@\n-before-other\n+NOT-ACCEPTED-FROM-BRANCH\n"
+    }
+  ]
+}
