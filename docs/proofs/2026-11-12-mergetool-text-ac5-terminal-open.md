@@ -50,4 +50,4 @@ go test ./cmd/stai ./internal/...
 
 ## 截图
 
-SourceTree 加 Terminal.app 的实机截图仍然没有。这台云主机是 Linux，没有 SourceTree，也没有 Terminal.app。不能把伪造画面或本机终端模拟当成那张证明。AC-5 的这一项仍未通过，要在上面的 Mac 重测里补。
+2026-12-01 15:57（Asia/Shanghai）在 SourceTree 4.2.21 上，用已编译的 `3574515`，经「动作 → 解决冲突 → 启动外部合并工具」打开 Terminal。画面停在「冲突块 1/2」的按键提示，没有按键解决。文件：`docs/proofs/ac5-sourcetree-421-terminal-hunk-ui.png`。这只补上实机截图，不是宣布 AC-5 或第 3 组官方 QA 通过。细节见 `docs/proofs/2026-11-12-mergetool-text-ac5-relative-paths.md`。

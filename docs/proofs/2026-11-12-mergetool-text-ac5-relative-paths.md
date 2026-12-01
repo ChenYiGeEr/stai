@@ -37,4 +37,12 @@ go test ./cmd/stai ./internal/...
 
 ## 截图
 
-SourceTree 4.2.21 加 Terminal.app 可操作冲突块界面的截图仍然没有。这台机器是 Linux。AC-5 的这一项不能算通过。
+2026-12-01 15:57（Asia/Shanghai，文件名时间 155714），隔离 worktree `/Users/lim/code/GitHub/stai-ac5-c85a59a` 已检出并编译 `357451504414a106c1436b9722658b03fd910e99`。临时仓库 `/Users/lim/code/GitHub/stai-ac5-temp-merge` 的 `note.txt` 仍是 UU。打开仓库时的书签对话框已取消，这次没有自动拉起 mergetool。官方路径是选中 `note.txt` 后「动作 → 解决冲突 → 启动外部合并工具」（SourceTree 4.2.21）。
+
+父进程从 SourceTree 收到的仍是相对路径。写入 `.terminal` 并在 Terminal 里执行的 `--base` / `--local` / `--remote` / `--merged` 已是该临时仓库下的绝对路径，例如 `--base '/Users/lim/code/GitHub/stai-ac5-temp-merge/note_BASE_68875.txt'`、`--merged '…/stai-ac5-temp-merge/note.txt'`。
+
+![SourceTree 4.2.21 官方菜单拉起后，Terminal 停在冲突块 1/2 的按键提示](ac5-sourcetree-421-terminal-hunk-ui.png)
+
+截图里 Terminal 显示「冲突块 1/2」、冲突标记、解释与推荐，以及 `[a] 采纳推荐 [o] 保留 ours [t] 保留 theirs [p] 预览 [e] 编辑 [s] 跳过 [q] 退出`。光标停在提示符，没有按键解决。没有 Gatekeeper / 「未打开」对话框，也没有「本切片不处理删除冲突」。
+
+这只补上此前缺失的官方路径实机截图，不是宣布 AC-5 或第 3 组官方 QA 通过。测完后 SourceTree 的 mergetool 已回到 Araxis（`mergeTool=2`，`mergeCmd` / `mergeArgs` 为空，`agreedToUpdateConfig=1`）。`~/.gitconfig` SHA 仍是 `1b735431feab21212f4a4d8770118453833bb690252327cb22f26f8f5f8fabc3`，`actions.plist` SHA 仍是 `35b55bcbb389529472b0770b4ced2118cbefd3d5e6404a5dea44c1ff9fd99001`，主仓库仍在干净的 `main` `2bae6fa`。
