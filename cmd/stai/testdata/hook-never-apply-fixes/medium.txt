@@ -1,0 +1,17 @@
+[MEDIUM] keep.txt:2 - nit
+> 建议修改: rename later
+diff --git a/keep.txt b/keep.txt
+--- a/keep.txt
++++ b/keep.txt
+@@ -1,4 +1,4 @@
+ alpha
+-before
++APPLIED-BY-HOOK
+ omega
+ extra
+diff --git a/staged.txt b/staged.txt
+--- a/staged.txt
++++ b/staged.txt
+@@ -1,1 +1,1 @@
+-staged-before
++APPLIED-BY-HOOK

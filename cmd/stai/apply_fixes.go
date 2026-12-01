@@ -46,16 +46,26 @@ func runApplyFixes(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	applyFixesCalls++
 	// TTY is taken from the real stdin only. A pipe is not a terminal, so
-	// this command cannot silently write when stdin is not a TTY.
+	// this command cannot silently write when stdin is not a TTY. It also
+	// never opens Terminal.app.
 	return applyfixes.Run(ctx, applyfixes.Options{
 		Repo:   abs,
 		DryRun: dry,
-		TTY:    stdinIsTerminal(in),
+		TTY:    stdinIsTTY(in),
 		In:     in,
 		Out:    stdout,
 	})
 }
+
+// applyFixesCalls counts entries into stai apply-fixes. Hooks must leave it
+// unchanged. Tests read it; production only increments.
+var applyFixesCalls int
+
+// stdinIsTTY reports whether apply-fixes may read keys. Tests replace it to
+// simulate a terminal. The default is the real stdin check.
+var stdinIsTTY = stdinIsTerminal
 
 // parseApplyFixesArgs accepts `stai apply-fixes [repo]` and
 // `stai apply-fixes --dry-run`, in either order. Any other flag, including

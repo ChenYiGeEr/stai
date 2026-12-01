@@ -1,0 +1,13 @@
+[LOW] keep.txt:1 - only an idea
+> 建议修改: ONLY-ONE-LINE
+[MEDIUM] keep.txt:2 - real bug
+> 建议修改: ADOPT-ME
+diff --git a/keep.txt b/keep.txt
+--- a/keep.txt
++++ b/keep.txt
+@@ -1,4 +1,4 @@
+ alpha
+-before
++after
+ omega
+ extra
