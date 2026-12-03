@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -153,9 +154,24 @@ func cmdDoctor(args []string) {
 	}
 	if count, err := countSourceTreeActionsFn(exe, symlinkPath); err == nil {
 		ok(fmt.Sprintf(i18n.T("doctor_actions_count"), count))
+		if count > 0 {
+			if actions, ierr := inspectSourceTreeActionsFn(exe, symlinkPath); ierr == nil {
+				mismatches := checkSourceTreeActionMatrix(actions, sourceTreeActions(cfg.SourceTree))
+				if len(mismatches) == 0 {
+					ok(i18n.T("doctor_actions_matrix_ok"))
+				} else {
+					for _, m := range mismatches {
+						warn(fmt.Sprintf(i18n.T("doctor_actions_matrix_mismatch"), m))
+					}
+				}
+			} else {
+				warn(fmt.Sprintf(i18n.T("doctor_actions_error"), ierr))
+			}
+		}
 	} else {
 		warn(fmt.Sprintf(i18n.T("doctor_actions_error"), err))
 	}
+	infof(i18n.T("doctor_install_scope"))
 
 	// Log writable
 	if cfg.Log.Path != "" {
@@ -223,4 +239,155 @@ const countActionsPlistJXA = `function run(argv) {
 		}
 	}
 	return '' + count;
+}`
+
+// plistBoolField captures both the boolean value and whether the underlying
+// Foundation NSNumber is a true CFBoolean (as opposed to an integer NSNumber).
+type plistBoolField struct {
+	Present bool `json:"present"`
+	IsBool  bool `json:"isBool"`
+	Value   bool `json:"value"`
+}
+
+// inspectedAction is one stai custom action entry decoded from actions.plist.
+type inspectedAction struct {
+	Name           string         `json:"name"`
+	Params         string         `json:"params"`
+	FileAction     plistBoolField `json:"fileAction"`
+	LogAction      plistBoolField `json:"logAction"`
+	RepoAction     plistBoolField `json:"repoAction"`
+	SeparateWindow plistBoolField `json:"separateWindow"`
+	ShowFullOutput plistBoolField `json:"showFullOutput"`
+}
+
+// inspectSourceTreeActionsFn is inspectSourceTreeActions in production.
+// Tests replace it so doctor matrix checks can be exercised without touching a
+// real SourceTree actions.plist.
+var inspectSourceTreeActionsFn = inspectSourceTreeActions
+
+func inspectSourceTreeActions(exe string, extraPaths ...string) ([]inspectedAction, error) {
+	return inspectSourceTreeActionsAt("", exe, extraPaths...)
+}
+
+func inspectSourceTreeActionsAt(plistPath, exe string, extraPaths ...string) ([]inspectedAction, error) {
+	args := []string{"-l", "JavaScript", "-e", inspectActionsPlistJXA, "--", plistPath, exe}
+	args = append(args, extraPaths...)
+	cmd := utf8Cmd("osascript", args...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(out)))
+	}
+	var actions []inspectedAction
+	if err := json.Unmarshal(out, &actions); err != nil {
+		return nil, fmt.Errorf("parsing actions.plist inspection output: %w", err)
+	}
+	return actions, nil
+}
+
+// checkSourceTreeActionMatrix compares inspected stai entries from
+// actions.plist against the expected 4.2.21 native matrix. Each returned string
+// names one action and every mismatched field.
+func checkSourceTreeActionMatrix(actual []inspectedAction, expected []staiAction) []string {
+	byParams := make(map[string]staiAction, len(expected))
+	byCaption := make(map[string]staiAction, len(expected))
+	for _, a := range expected {
+		byParams[a.Params] = a
+		byCaption[a.Caption] = a
+	}
+	var mismatches []string
+	for _, got := range actual {
+		want, ok := byParams[got.Params]
+		if !ok {
+			want, ok = byCaption[got.Name]
+			if !ok {
+				continue
+			}
+		}
+		var diffs []string
+		if got.Params != want.Params {
+			diffs = append(diffs, fmt.Sprintf("params=%q (want %q)", got.Params, want.Params))
+		}
+		checkFlag := func(field string, f plistBoolField, wantVal bool) {
+			if !f.Present {
+				diffs = append(diffs, fmt.Sprintf("%s=missing (want bool %v)", field, wantVal))
+			} else if !f.IsBool {
+				diffs = append(diffs, fmt.Sprintf("%s=non-bool(%v) (want bool %v)", field, f.Value, wantVal))
+			} else if f.Value != wantVal {
+				diffs = append(diffs, fmt.Sprintf("%s=%v (want %v)", field, f.Value, wantVal))
+			}
+		}
+		checkFlag("fileAction", got.FileAction, want.FileAction)
+		checkFlag("logAction", got.LogAction, want.LogAction)
+		checkFlag("repoAction", got.RepoAction, want.RepoAction)
+		checkFlag("separateWindow", got.SeparateWindow, want.SeparateWindow)
+		checkFlag("showFullOutput", got.ShowFullOutput, want.ShowFullOutput)
+		if len(diffs) > 0 {
+			label := got.Name
+			if label == "" {
+				label = want.Caption
+			}
+			mismatches = append(mismatches, fmt.Sprintf("%s: %s", label, strings.Join(diffs, ", ")))
+		}
+	}
+	return mismatches
+}
+
+// inspectActionsPlistJXA reads actions.plist without modifying it and returns a
+// JSON array describing every entry whose target matches argv[1..n].
+// argv[0] = optional custom plist path (empty = default SourceTree path).
+const inspectActionsPlistJXA = `function run(argv) {
+	ObjC.import('Foundation');
+	ObjC.import('CoreFoundation');
+	var plistPath = argv[0];
+	var targets = [];
+	for (var i = 1; i < argv.length; i++) {
+		if (argv[i] && argv[i].length > 0) targets.push(argv[i]);
+	}
+	var path = (plistPath && plistPath.length > 0)
+		? $(plistPath)
+		: $.NSHomeDirectory().stringByAppendingPathComponent('Library/Application Support/SourceTree/actions.plist');
+	var fm = $.NSFileManager.defaultManager;
+	if (!fm.fileExistsAtPath(path)) return '[]';
+	var data = $.NSData.dataWithContentsOfFile(path);
+	if (!data || data.length == 0) return '[]';
+	var list = null;
+	try {
+		list = $.NSKeyedUnarchiver.unarchiveObjectWithData(data);
+		if (!(list && list.isKindOfClass && list.isKindOfClass($.NSArray.class))) return '[]';
+	} catch (e) {
+		return '[]';
+	}
+	var boolTypeID = $.CFBooleanGetTypeID();
+	function readBool(dict, key) {
+		var v = dict.objectForKey(key);
+		if (!v || v.isNil()) return {present: false, isBool: false, value: false};
+		var isBool = ($.CFGetTypeID(v) == boolTypeID);
+		var val = false;
+		try { val = !!v.boolValue; } catch (e) { val = false; }
+		return {present: true, isBool: isBool, value: val};
+	}
+	var out = [];
+	for (var i = 0; i < list.count; i++) {
+		var d = list.objectAtIndex(i);
+		var t = d.objectForKey('target');
+		var matched = false;
+		if (t && !t.isNil()) {
+			for (var j = 0; j < targets.length; j++) {
+				if (t.isEqualToString(targets[j])) { matched = true; break; }
+			}
+		}
+		if (!matched) continue;
+		var n = d.objectForKey('name');
+		var p = d.objectForKey('params');
+		out.push({
+			name: (n && !n.isNil()) ? ObjC.unwrap(n) : '',
+			params: (p && !p.isNil()) ? ObjC.unwrap(p) : '',
+			fileAction: readBool(d, 'fileAction'),
+			logAction: readBool(d, 'logAction'),
+			repoAction: readBool(d, 'repoAction'),
+			separateWindow: readBool(d, 'separateWindow'),
+			showFullOutput: readBool(d, 'showFullOutput')
+		});
+	}
+	return JSON.stringify(out);
 }`

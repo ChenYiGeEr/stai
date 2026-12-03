@@ -263,22 +263,31 @@ type staiAction struct {
 	KeyCode        int    `json:"keyCode"`
 	Modifiers      int    `json:"modifiers"`
 	Display        string `json:"display"`
+	FileAction     bool   `json:"fileAction"`
+	LogAction      bool   `json:"logAction"`
+	RepoAction     bool   `json:"repoAction"`
+	SeparateWindow bool   `json:"separateWindow"`
 	ShowFullOutput bool   `json:"showFullOutput"`
 }
 
 // sourceTreeActions is the single definition of the nine custom actions,
-// shared by the JXA installer and the manual-fallback printout.
+// shared by the JXA installer, the doctor matrix checker, and the manual-
+// fallback printout.
+//
+// Context flags match SourceTree 4.2.21's native derivation from $REPO / $FILE
+// / $SHA (STPreferencesWindowController writes repoAction, fileAction,
+// logAction, separateWindow, and showFullOutput as NSNumber BOOLs).
 func sourceTreeActions(st config.SourceTree) []staiAction {
 	return []staiAction{
-		{st.ReviewActionCaption, "review -no-color $REPO", st.ReviewShortcutKeyCode, st.ReviewShortcutModifiers, st.ReviewShortcutDisplay, true},
-		{st.ActionCaption, "gen $REPO", st.ShortcutKeyCode, st.ShortcutModifiers, st.ShortcutDisplay, false},
-		{st.PRActionCaption, "pr $REPO", st.PRShortcutKeyCode, st.PRShortcutModifiers, st.PRShortcutDisplay, false},
-		{st.PRTitleActionCaption, "pr-title $REPO", 0, 0, "", false},
-		{st.ReviewBranchActionCaption, "review-branch -no-color $REPO", st.ReviewBranchShortcutKeyCode, st.ReviewBranchShortcutModifiers, st.ReviewBranchShortcutDisplay, true},
-		{st.StashMsgActionCaption, "stash-msg $REPO", st.StashMsgShortcutKeyCode, st.StashMsgShortcutModifiers, st.StashMsgShortcutDisplay, false},
-		{st.ExplainActionCaption, "explain -file=$FILE -repo=$REPO", 0, 0, "", true},
-		{st.SplitActionCaption, "split -repo=$REPO", 0, 0, "", false},
-		{st.ChangelogActionCaption, "changelog -repo=$REPO", 0, 0, "", false},
+		{st.ReviewActionCaption, "review -no-color $REPO", st.ReviewShortcutKeyCode, st.ReviewShortcutModifiers, st.ReviewShortcutDisplay, false, false, true, false, true},
+		{st.ActionCaption, "gen $REPO", st.ShortcutKeyCode, st.ShortcutModifiers, st.ShortcutDisplay, false, false, true, false, false},
+		{st.PRActionCaption, "pr $REPO", st.PRShortcutKeyCode, st.PRShortcutModifiers, st.PRShortcutDisplay, false, false, true, false, true},
+		{st.PRTitleActionCaption, "pr-title $REPO", 0, 0, "", false, false, true, false, false},
+		{st.ReviewBranchActionCaption, "review-branch -no-color $REPO", st.ReviewBranchShortcutKeyCode, st.ReviewBranchShortcutModifiers, st.ReviewBranchShortcutDisplay, false, false, true, false, true},
+		{st.StashMsgActionCaption, "stash-msg $REPO", st.StashMsgShortcutKeyCode, st.StashMsgShortcutModifiers, st.StashMsgShortcutDisplay, false, false, true, false, false},
+		{st.ExplainActionCaption, "explain -file=$FILE -repo=$REPO", 0, 0, "", true, false, true, false, true},
+		{st.SplitActionCaption, "split -repo=$REPO", 0, 0, "", false, false, true, false, true},
+		{st.ChangelogActionCaption, "changelog -repo=$REPO", 0, 0, "", false, false, true, false, true},
 	}
 }
 
@@ -289,19 +298,27 @@ var installSourceTreeActionsFn = installSourceTreeActions
 
 // installSourceTreeActions registers the custom actions in SourceTree's real
 // action storage: ~/Library/Application Support/SourceTree/actions.plist,
-// an NSKeyedArchiver plist of mutable dictionaries. The schema was
-// captured from a Sourcetree 4.2.19-generated entry (verified at runtime:
-// adding an action in the UI rewrites exactly this file). The defaults
+// an NSKeyedArchiver plist of mutable dictionaries. The schema and NSNumber BOOL
+// field types match SourceTree 4.2.21 (macOS, build 326). The defaults
 // "customActions" key is a legacy migration path and no longer feeds the
 // UI. Read-modify-write runs in one JXA script so a crash midway cannot
 // corrupt the file; entries owned by other tools are preserved.
 func installSourceTreeActions(exe string, actions []staiAction) error {
+	return installSourceTreeActionsAt(exe, actions, "")
+}
+
+// installSourceTreeActionsAt writes actions to plistPath (or SourceTree's
+// default actions.plist when plistPath is empty).
+func installSourceTreeActionsAt(exe string, actions []staiAction, plistPath string) error {
 	data, err := json.Marshal(actions)
 	if err != nil {
 		return err
 	}
-	cmd := utf8Cmd("osascript", "-l", "JavaScript", "-e", actionsPlistJXA,
-		"--", exe, string(data))
+	args := []string{"-l", "JavaScript", "-e", actionsPlistJXA, "--", exe, string(data)}
+	if plistPath != "" {
+		args = append(args, plistPath)
+	}
+	cmd := utf8Cmd("osascript", args...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("updating actions.plist: %v: %s", err, strings.TrimSpace(string(out)))
@@ -339,7 +356,9 @@ const actionsPlistJXA = `function run(argv) {
 	ObjC.import('Foundation');
 	var exe = argv[0];
 	var actions = JSON.parse(argv[1]);
-	var path = $.NSHomeDirectory().stringByAppendingPathComponent('Library/Application Support/SourceTree/actions.plist');
+	var path = (argv.length > 2 && argv[2] && argv[2].length > 0)
+		? $(argv[2])
+		: $.NSHomeDirectory().stringByAppendingPathComponent('Library/Application Support/SourceTree/actions.plist');
 	var list = $.NSMutableArray.alloc.init;
 	var fm = $.NSFileManager.defaultManager;
 	if (fm.fileExistsAtPath(path)) {
@@ -358,14 +377,20 @@ const actionsPlistJXA = `function run(argv) {
 			}
 		}
 	}
+	var captions = {};
+	for (var i = 0; i < actions.length; i++) {
+		if (actions[i].caption) captions[actions[i].caption] = true;
+	}
 	var kept = $.NSMutableArray.alloc.init;
 	for (var i = 0; i < list.count; i++) {
 		var d = list.objectAtIndex(i);
 		var t = d.objectForKey('target');
-		// Drop all entries owned by this exe (target matches), regardless of caption.
-		// This ensures that if the user changed captions or moved the binary,
-		// old stai entries don't become orphaned.
+		var n = d.objectForKey('name');
+		// Drop all entries owned by this exe (target matches) or carrying the
+		// same caption (for example, previously registered via a symlink path
+		// such as ~/.local/bin/stai), so re-installing never duplicates items.
 		if (t && t.isEqualToString(exe)) continue;
+		if (n && !n.isNil() && captions[ObjC.unwrap(n)]) continue;
 		kept.addObject(d);
 	}
 	for (var i = 0; i < actions.length; i++) {
@@ -374,11 +399,11 @@ const actionsPlistJXA = `function run(argv) {
 		e.setObjectForKey(a.caption, 'name');
 		e.setObjectForKey(exe, 'target');
 		e.setObjectForKey(a.params, 'params');
-		e.setObjectForKey($.NSNumber.numberWithBool(false), 'fileAction');
-		e.setObjectForKey($.NSNumber.numberWithBool(false), 'logAction');
-		e.setObjectForKey($.NSNumber.numberWithBool(false), 'separateWindow');
-		e.setObjectForKey($.NSNumber.numberWithBool(a.showFullOutput), 'showFullOutput');
-		e.setObjectForKey($.NSNumber.numberWithInt(0), 'repoAction');
+		e.setObjectForKey($.NSNumber.numberWithBool(!!a.fileAction), 'fileAction');
+		e.setObjectForKey($.NSNumber.numberWithBool(!!a.logAction), 'logAction');
+		e.setObjectForKey($.NSNumber.numberWithBool(!!a.separateWindow), 'separateWindow');
+		e.setObjectForKey($.NSNumber.numberWithBool(!!a.showFullOutput), 'showFullOutput');
+		e.setObjectForKey($.NSNumber.numberWithBool(!!a.repoAction), 'repoAction');
 		e.setObjectForKey($.NSNumber.numberWithInt(a.keyCode), 'shortcutKeyCode');
 		e.setObjectForKey($.NSNumber.numberWithInt(a.modifiers), 'shortcutKeyModifiers');
 		e.setObjectForKey(a.display, 'shortcutKeyDisplay');
@@ -395,7 +420,9 @@ const removeActionsPlistJXA = `function run(argv) {
 	ObjC.import('Foundation');
 	var exe = argv[0];
 	var captions = JSON.parse(argv[1]);
-	var path = $.NSHomeDirectory().stringByAppendingPathComponent('Library/Application Support/SourceTree/actions.plist');
+	var path = (argv.length > 2 && argv[2] && argv[2].length > 0)
+		? $(argv[2])
+		: $.NSHomeDirectory().stringByAppendingPathComponent('Library/Application Support/SourceTree/actions.plist');
 	var list = $.NSMutableArray.alloc.init;
 	var fm = $.NSFileManager.defaultManager;
 	if (fm.fileExistsAtPath(path)) {

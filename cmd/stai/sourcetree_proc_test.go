@@ -180,14 +180,14 @@ func TestDocsNameBothProcessChecks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(zh), "核对版本为 4.2.20（macOS）") {
+	if !strings.Contains(string(zh), "核对版本为 4.2.21（macOS）") {
 		t.Error("AC-8 version sentence in README.md is no longer separately present")
 	}
 	en, err := os.ReadFile(filepath.Join(root, "README.en.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(en), "check version 4.2.20 (macOS)") || !strings.Contains(string(en), "limited to 4.2.20 (macOS)") {
+	if !strings.Contains(string(en), "check version 4.2.21 (macOS)") || !strings.Contains(string(en), "limited to 4.2.21 (macOS)") {
 		t.Error("AC-8 version sentences in README.en.md are no longer separately present")
 	}
 }

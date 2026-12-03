@@ -35,7 +35,7 @@ variable overrides it temporarily.
 
 - macOS (the SourceTree integration relies on `osascript`, `pbcopy` and
   SourceTree's `actions.plist`);
-- SourceTree (check version 4.2.20 (macOS));
+- SourceTree (check version 4.2.21 (macOS));
 - Go 1.23+ (only for building from source);
 - An OpenAI-compatible model endpoint — local Ollama by default
   (`http://localhost:11434/v1`), LM Studio or API gateways work too.
@@ -81,7 +81,7 @@ stai mcp                      # expose the review capability as an MCP server (s
    - **AI 审查分支**, params `review-branch $REPO`, no shortcut;
    - **AI 生成 stash 信息**, params `stash-msg $REPO`, no shortcut;
    - **AI 解释选中文件**, params `explain -file=$FILE -repo=$REPO`, no
-     shortcut (requires a selected file);
+     shortcut (requires a selected file; select one file at a time);
    - **AI 拆分 commit 建议**, params `split -repo=$REPO`, no shortcut;
    - **AI 生成 changelog**, params `changelog -repo=$REPO`, no shortcut.
 
@@ -120,9 +120,9 @@ case-insensitive or substring match.
 
 ## Usage
 
-### Custom actions (SourceTree 4.2.20 on macOS)
+### Custom actions (SourceTree 4.2.21 on macOS)
 
-Stage your changes in SourceTree 4.2.20 (macOS), then press **⌥G**
+Stage your changes in SourceTree 4.2.21 (macOS), then press **⌥G**
 (**Actions → Custom Actions → AI 生成提交信息**). The main path is
 **⌥G → notification → Cmd+V in the commit box**:
 
@@ -136,12 +136,12 @@ Opening the commit box does not run `prepare-commit-msg`. The window focus
 never changes; nothing is written into the commit box without your
 confirmation, and your existing draft is never overwritten.
 
-Committing from an empty box on SourceTree 4.2.20 (macOS) first shows the
+Committing from an empty box on SourceTree 4.2.21 (macOS) first shows the
 system warning "Empty Commit Message / 你没有填写提交说明". After you confirm
 that warning, git runs `prepare-commit-msg`. The hook writes the message
 file; the generated text does not show up in the commit box.
 
-These SourceTree statements are limited to 4.2.20 (macOS). Windows and older
+These SourceTree statements are limited to 4.2.21 (macOS). Windows and older
 versions are outside what this document has checked. Other unchecked versions
 are outside it as well.
 
@@ -302,7 +302,7 @@ CLI equivalent: `stai pr-title`.
 
 #### File explanation (M3-C)
 
-Select a file in SourceTree, then run
+Select a single file in SourceTree (one file at a time), then run
 **Actions → Custom Actions → AI 解释选中文件**:
 
 - Reads the selected file and explains its responsibility, key structure and

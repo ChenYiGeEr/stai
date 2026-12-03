@@ -14,7 +14,7 @@ import (
 // running SourceTree app. The match is case-sensitive and exact (pgrep -x):
 // no window title, plist lock, bundle path, case folding, or substring.
 //
-// Sourcetree is the process name verified on SourceTree 4.2.20.
+// Sourcetree is the process name verified on SourceTree 4.2.20 / 4.2.21.
 // SourceTree is kept as an exact-name compatibility match. Keeping it does
 // not claim that any current version was verified to still use that spelling.
 var sourceTreeProcessNames = []string{"Sourcetree", "SourceTree"}

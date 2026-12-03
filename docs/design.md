@@ -74,11 +74,42 @@
 
 第 1–3 组交付之后才写本文。不得开始上列后续切片。
 
-## 已落地的 SourceTree 交互切片（2026-11-13 / 2026-11-14）
+## 已落地的 SourceTree 交互切片（2026-11-13 / 2026-11-14 / 2026-12-03）
 
-下列三份切片正文保持批准时的原文，放在后批准的 2026-12-01 审查补丁与 2026-11-12 mergetool 之下。后两份切片已经交付，不以这里「不得开始 mergetool」覆盖它们。
+下列切片正文保持批准时的原文，放在后批准的 2026-12-01 审查补丁与 2026-11-12 mergetool 之下。后两份切片已经交付，不以这里「不得开始 mergetool」覆盖它们。
 
-本次接到当前主干的只有已经写完的部分：文案、自定义操作失败通知、`prepare-commit-msg` 写入成功后的通知、核对版本 4.2.20（macOS），以及 `install` / `doctor` 对进程名 `Sourcetree` 与 `SourceTree` 的精确警告。AC-4（上下文矩阵与类型样本）、AC-5（Show Full Output 矩阵）、修订后的 AC-6 现场验收、AC-7（doctor 矩阵）仍未开始。AC-4 要先有在 SourceTree 4.2.20 界面里手动勾选并保存的 `actions.plist` 类型样本，不得猜测 `repoAction` / `fileAction` / `logAction` 的类型。
+2026-12-03 修订切片已于 2026-12-03 由所有者批准并完成 AC-4、AC-5、AC-6、AC-7 全部收尾：核对版本更新至 SourceTree 4.2.21（macOS，build 326），上下文矩阵与底层类型改为与 SourceTree 4.2.21 原生实现字节级一致（全 `NSNumber BOOL`），Show Full Output 静态开关矩阵落地，`doctor` 增加矩阵字段核对与安装范围提示。
+
+# stai 绑定切片 2026-12-03：SourceTree 4.2.21 上下文矩阵与 AC-4～AC-7 收尾
+
+- 产品：stai（CLI + SourceTree 4.2.21 macOS 自定义操作与 Git 钩子）
+- 日期：2026-12-03（亚洲/上海）
+- 状态：已于 2026-12-03 由所有者批准并交付。
+- 与既有切片的关系：本切片是对 2026-11-13 / 2026-11-14 SourceTree 交互切片的最终修订，保留历史上已通过的 AC-1/2/3/8/9 与正文不改写，仅按本机 SourceTree 4.2.21（build 326，`/Applications/Sourcetree.app`）核实到的三项新证据修订核对版本与 AC-4 矩阵，并收尾 AC-4/5/6/7：
+  1. 本机 SourceTree 已升级至 **4.2.21（build 326）**；
+  2. 核实 `STPreferencesWindowController`（`0x100087d1c`、`0x100088c84`–`0x100088cdc`）与弹窗 UI：偏好设置中不存在「文件 / 日志 / 仓库」复选框，SourceTree 通过正则 `\s*\$REPO\s*`、`\s*\$FILE\s*`、`\s*\$SHA\s*` 从 `params` 自动推导 `repoAction`、`fileAction`、`logAction`，且连同 `separateWindow`、`showFullOutput` 全部使用 `[NSNumber numberWithBool:]`（`CFBoolean`）写入 `actions.plist`；
+  3. 核实 `validateMenuItem:`（`0x1000b940c`–`0x1000b9560`）与各 `rebuildCustomActionsMenu`：只要 `fileAction = true`，未选中文件时顶部菜单与快捷键（如 ⌥G / ⌥R）会被置灰禁用，且该动作不会出现在工作副本/历史的仓库级菜单；只要 `logAction = true`，在文件状态视图直接置灰。
+- 批准后的 4.2.21 原生矩阵（全部开关字段均为 `NSNumber BOOL`，参数字符串不变，不接 `$SHA`，全部 `separateWindow = false`，不新增默认快捷键）：
+
+  | 操作 | 参数（不变） | `fileAction` | `logAction` | `repoAction` | `separateWindow` | `showFullOutput` |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 审查改动 | `review -no-color $REPO` | `false` | `false` | `true` | `false` | `true` |
+  | 生成提交信息 | `gen $REPO` | `false` | `false` | `true` | `false` | `false` |
+  | PR 描述 | `pr $REPO` | `false` | `false` | `true` | `false` | `true` |
+  | PR 标题 | `pr-title $REPO` | `false` | `false` | `true` | `false` | `false` |
+  | 审查分支 | `review-branch -no-color $REPO` | `false` | `false` | `true` | `false` | `true` |
+  | stash 信息 | `stash-msg $REPO` | `false` | `false` | `true` | `false` | `false` |
+  | 解释选中文件 | `explain -file=$FILE -repo=$REPO` | `true` | `false` | `true` | `false` | `true` |
+  | 拆分建议 | `split -repo=$REPO` | `false` | `false` | `true` | `false` | `true` |
+  | changelog | `changelog -repo=$REPO` | `false` | `false` | `true` | `false` | `true` |
+
+- 其余 AC 落地点：
+  - **AC-4**：按上表写入 `NSNumber BOOL`，`explain` 文案与未选/多选报错明确写出「一次只选一个文件」；
+  - **AC-5**：`pr` / `split` / `changelog` 打开 `showFullOutput`，`review` / `review-branch` / `explain` 保持开，`gen` / `pr-title` / `stash-msg` 保持关；
+  - **AC-6**：`install` / `doctor` 在 4.2.21 上继续按 `pgrep -x Sourcetree` 与 `pgrep -x SourceTree` 精确检测并警告继续；
+  - **AC-7**：`doctor` 核对已注册 stai 动作的上下文开关（含 BOOL 类型校验）与 `showFullOutput` / `separateWindow` 是否与矩阵一致，不一致时警告并列出动作名与字段；输出中明确写出「自定义操作是全局的（一次安装对所有仓库生效），Git 钩子需要在每个仓库各自安装」。
+
+---
 
 # stai 绑定切片 2026-11-14：install/doctor 进程名改为匹配 Sourcetree
 

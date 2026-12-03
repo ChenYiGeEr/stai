@@ -1,0 +1,10 @@
+{
+  "id": "doctor-matrix-mismatch",
+  "expect_ok": false,
+  "expect_contains": [
+    "SourceTree 自定义操作矩阵不一致",
+    "AI 生成 PR 描述: showFullOutput=false (want true)",
+    "AI 生成提交信息: repoAction=non-bool(false) (want bool true)",
+    "自定义操作是全局的（一次安装对所有仓库生效），Git 钩子需要在每个仓库各自安装"
+  ]
+}
