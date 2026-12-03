@@ -103,6 +103,28 @@ func TestAC4_InstallContextMatrixAndBoolTypes(t *testing.T) {
 	if mismatches := checkSourceTreeActionMatrix(inspected, actions); len(mismatches) != 0 {
 		t.Fatalf("unexpected matrix mismatches after fresh install: %v", mismatches)
 	}
+
+	// Re-installing with a resolved binary path over entries previously
+	// registered via a symlink path must replace same-caption entries instead
+	// of leaving duplicates.
+	resolvedExe := "/Users/example/src/stai/stai"
+	if err := installSourceTreeActionsAt(resolvedExe, actions, tmpPlist); err != nil {
+		t.Fatalf("reinstall with resolved path: %v", err)
+	}
+	oldInspected, err := inspectSourceTreeActionsAt(tmpPlist, exe)
+	if err != nil {
+		t.Fatalf("inspect old target: %v", err)
+	}
+	if len(oldInspected) != 0 {
+		t.Fatalf("expected 0 stale entries for old target %q, got %d", exe, len(oldInspected))
+	}
+	newInspected, err := inspectSourceTreeActionsAt(tmpPlist, resolvedExe)
+	if err != nil {
+		t.Fatalf("inspect new target: %v", err)
+	}
+	if len(newInspected) != len(actions) {
+		t.Fatalf("expected %d entries for new target, got %d", len(actions), len(newInspected))
+	}
 }
 
 func TestAC5_ShowFullOutputFixture(t *testing.T) {

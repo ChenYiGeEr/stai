@@ -377,14 +377,20 @@ const actionsPlistJXA = `function run(argv) {
 			}
 		}
 	}
+	var captions = {};
+	for (var i = 0; i < actions.length; i++) {
+		if (actions[i].caption) captions[actions[i].caption] = true;
+	}
 	var kept = $.NSMutableArray.alloc.init;
 	for (var i = 0; i < list.count; i++) {
 		var d = list.objectAtIndex(i);
 		var t = d.objectForKey('target');
-		// Drop all entries owned by this exe (target matches), regardless of caption.
-		// This ensures that if the user changed captions or moved the binary,
-		// old stai entries don't become orphaned.
+		var n = d.objectForKey('name');
+		// Drop all entries owned by this exe (target matches) or carrying the
+		// same caption (for example, previously registered via a symlink path
+		// such as ~/.local/bin/stai), so re-installing never duplicates items.
 		if (t && t.isEqualToString(exe)) continue;
+		if (n && !n.isNil() && captions[ObjC.unwrap(n)]) continue;
 		kept.addObject(d);
 	}
 	for (var i = 0; i < actions.length; i++) {
