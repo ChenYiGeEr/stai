@@ -39,7 +39,7 @@ CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查�
 ## 前置条件
 
 - macOS（SourceTree 集成依赖 macOS 的 `osascript`、`pbcopy` 与 SourceTree 的 `actions.plist`）；
-- SourceTree（核对版本为 4.2.20（macOS））；
+- SourceTree（核对版本为 4.2.21（macOS））；
 - Go 1.23+（仅从源码构建时需要）；
 - 一个 OpenAI 兼容的模型服务，默认为本机 Ollama（`http://localhost:11434/v1`），也可指向 LM Studio 或网关。
 
@@ -75,7 +75,7 @@ stai mcp                      # 以 MCP server (stdio) 暴露 review 能力,供 
    - **AI 生成 PR 标题**，参数 `pr-title $REPO`，无快捷键；
    - **AI 审查分支**，参数 `review-branch $REPO`，无快捷键；
    - **AI 生成 stash 信息**，参数 `stash-msg $REPO`，无快捷键；
-   - **AI 解释选中文件**，参数 `explain -file=$FILE -repo=$REPO`，无快捷键（需选中文件）；
+   - **AI 解释选中文件**，参数 `explain -file=$FILE -repo=$REPO`，无快捷键（需选中文件，一次只选一个文件）；
    - **AI 拆分 commit 建议**，参数 `split -repo=$REPO`，无快捷键；
    - **AI 生成 changelog**，参数 `changelog -repo=$REPO`，无快捷键。
 
@@ -97,9 +97,9 @@ uninstall 只删除带 `installed by stai` 标记的钩子和匹配 stai 的动�
 
 ## 使用方式
 
-### 自定义操作（SourceTree 4.2.20 macOS）
+### 自定义操作（SourceTree 4.2.21 macOS）
 
-在 SourceTree 4.2.20（macOS）里暂存改动，然后按 **⌥G**（**动作 → 自定义操作 → AI 生成提交信息**）。主路径是 **⌥G → 通知 → 提交框 Cmd+V**：
+在 SourceTree 4.2.21（macOS）里暂存改动，然后按 **⌥G**（**动作 → 自定义操作 → AI 生成提交信息**）。主路径是 **⌥G → 通知 → 提交框 Cmd+V**：
 
 1. 生成的说明复制到剪贴板，并用系统通知展示全文。通知不抢焦点。SourceTree 会丢弃自定义操作的标准输出，不看通知就看不到内容；
 2. 光标点在提交框中，按 Cmd+V 粘贴；
@@ -107,9 +107,9 @@ uninstall 只删除带 `installed by stai` 标记的钩子和匹配 stai 的动�
 
 打开提交框不会运行 `prepare-commit-msg`。全程不改变窗口焦点，不会未经确认就写入提交框，也不会覆盖你已写的草稿。
 
-提交框为空就点提交时，SourceTree 4.2.20（macOS）会先弹出系统警告「Empty Commit Message / 你没有填写提交说明」。用户确认之后，git 才运行 `prepare-commit-msg`。钩子此时写入的是 message 文件，生成的说明不会出现在提交框里。
+提交框为空就点提交时，SourceTree 4.2.21（macOS）会先弹出系统警告「Empty Commit Message / 你没有填写提交说明」。用户确认之后，git 才运行 `prepare-commit-msg`。钩子此时写入的是 message 文件，生成的说明不会出现在提交框里。
 
-以上 SourceTree 行为仅限 4.2.20（macOS）。Windows 与更早版本不在本说明的核对范围内。其他未验证版本同样不在核对范围内。
+以上 SourceTree 行为仅限 4.2.21（macOS）。Windows 与更早版本不在本说明的核对范围内。其他未验证版本同样不在核对范围内。
 
 等价命令行：`stai gen`；`stai gen --edit` 会先弹出可编辑对话框，确认后再复制。
 
@@ -126,8 +126,7 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 在 SourceTree 中暂存改动，执行 **动作 → 自定义操作 → AI 审查改动**（或按 ⌥R）：
 
 - 审查报告直接打印（命令行）或通过系统通知展示（SourceTree）；
-- 两个审查动作（`AI 审查改动`、`AI 审查分支`）默认开启「Show Full Output」，
-  SourceTree 会在动作完成后弹出输出窗口，完整显示报告；
+- 长文类动作（`AI 审查改动`、`AI 审查分支`、`AI 解释选中文件`、`AI 生成 PR 描述`、`AI 拆分 commit 建议`、`AI 生成 changelog`）默认开启「Show Full Output」，SourceTree 会在动作完成后弹出输出窗口完整显示全文；短文类动作（`AI 生成提交信息`、`AI 生成 PR 标题`、`AI 生成 stash 信息`）保持关闭；
 - 输出中严重度标签为大写 `[HIGH]` / `[MEDIUM]` / `[LOW]`；
 - 开启 `review.suggest_fixes`（默认 `true`）时，每条问题下方会追加一行
   `> 建议修改: ...`，给出具体修改思路；该建议会出现在 stdout 和报告文件中，
@@ -227,7 +226,7 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 
 #### 文件解释（M3-C）
 
-在 SourceTree 中选中一个文件，执行 **动作 → 自定义操作 → AI 解释选中文件**：
+在 SourceTree 中选中一个文件（一次只选一个文件），执行 **动作 → 自定义操作 → AI 解释选中文件**：
 
 - 读取选中文件内容，用 2-5 句话解释其职责、关键结构和注意事项；
 - 复制到剪贴板。

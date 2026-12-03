@@ -1,0 +1,96 @@
+{
+  "id": "install-context-matrix",
+  "sourcetree_version": "4.2.21 (macOS, build 326)",
+  "actions": [
+    {
+      "caption": "AI 审查改动",
+      "params": "review -no-color $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": "⌥R"
+    },
+    {
+      "caption": "AI 生成提交信息",
+      "params": "gen $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": false,
+      "shortcut": "⌥G"
+    },
+    {
+      "caption": "AI 生成 PR 描述",
+      "params": "pr $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": "⌥P"
+    },
+    {
+      "caption": "AI 生成 PR 标题",
+      "params": "pr-title $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": false,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 审查分支",
+      "params": "review-branch -no-color $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 生成 stash 信息",
+      "params": "stash-msg $REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": false,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 解释选中文件",
+      "params": "explain -file=$FILE -repo=$REPO",
+      "fileAction": true,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 拆分 commit 建议",
+      "params": "split -repo=$REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 生成 changelog",
+      "params": "changelog -repo=$REPO",
+      "fileAction": false,
+      "logAction": false,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    }
+  ]
+}

@@ -271,13 +271,19 @@ func cmdExplain(args []string) {
 	fs.Parse(args)
 
 	// -file wins (SourceTree action form); positional file is the CLI form.
+	// SourceTree expands $FILE to space-separated tokens when multiple files
+	// are selected, which show up as extra positional args after -file=...
+	if (*fileFlag != "" && fs.NArg() > 0) || (*fileFlag == "" && fs.NArg() > 2) {
+		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("explain_one_file_only"))
+		exitFunc(2)
+	}
 	filePath := *fileFlag
 	if filePath == "" && fs.NArg() > 0 {
 		filePath = fs.Arg(0)
 	}
 	if filePath == "" {
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("select_file_first"))
-		os.Exit(2)
+		exitFunc(2)
 	}
 	repoDir := *repoFlag
 	if repoDir == "" && fs.NArg() > 1 {

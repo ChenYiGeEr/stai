@@ -486,9 +486,10 @@ func TestNotifyScriptHasNoButtons(t *testing.T) {
 	}
 }
 
-// Group 1 must leave Show Full Output where it already is. Opening it for
-// pr / split / changelog is AC-5, which this slice has not unlocked.
-func TestShowFullOutputUnchanged(t *testing.T) {
+// AC-5: long-output actions (pr / split / changelog plus review / review-branch /
+// explain) have Show Full Output on; short actions (gen / pr-title / stash-msg)
+// stay off.
+func TestShowFullOutputMatrix(t *testing.T) {
 	got := map[string]bool{}
 	for _, a := range sourceTreeActions(config.Default().SourceTree) {
 		got[a.Params] = a.ShowFullOutput
@@ -496,13 +497,13 @@ func TestShowFullOutputUnchanged(t *testing.T) {
 	want := map[string]bool{
 		"review -no-color $REPO":          true,
 		"gen $REPO":                       false,
-		"pr $REPO":                        false,
+		"pr $REPO":                        true,
 		"pr-title $REPO":                  false,
 		"review-branch -no-color $REPO":   true,
 		"stash-msg $REPO":                 false,
 		"explain -file=$FILE -repo=$REPO": true,
-		"split -repo=$REPO":               false,
-		"changelog -repo=$REPO":           false,
+		"split -repo=$REPO":               true,
+		"changelog -repo=$REPO":           true,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("actions = %#v", got)
