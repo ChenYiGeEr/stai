@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
-	"stai/internal/ai"
-	"stai/internal/config"
-	"stai/internal/git"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // cmdGen implements "stai gen": generate a commit message for the staged

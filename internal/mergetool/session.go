@@ -13,8 +13,8 @@ import (
 	"os/exec"
 	"strings"
 
-	"stai/internal/color"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/color"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // ErrNoEditor means GIT_EDITOR, VISUAL, and EDITOR are all unset.

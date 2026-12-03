@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/config"
 )
 
 // logPath is the diagnostic log file: the default until the config is

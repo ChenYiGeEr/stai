@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"stai/internal/ai"
-	"stai/internal/applyfixes"
-	"stai/internal/config"
-	"stai/internal/git"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/applyfixes"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // cmdReview implements "stai review": AI review of the staged diff (M2).
@@ -178,8 +178,8 @@ const colorReset = "\033[0m"
 // When color is true, severity labels get ANSI color codes (suitable for
 // terminal and SourceTree's full-output window). includeFixes controls whether
 // SuggestedFix lines are printed (yes for stdout/report, no for notifications).
-// Patch previews are not included. Hooks and review-loop-gen use this form so
-// their existing report text does not grow a diff.
+// Patch previews are not included. Hooks use this form so their existing
+// report text does not grow a diff.
 func renderFindings(findings []ai.Finding, color, includeFixes bool) string {
 	return renderFindingsMode(findings, color, includeFixes, false)
 }

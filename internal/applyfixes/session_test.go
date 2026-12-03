@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 func TestNoTTYDoesNotWrite(t *testing.T) {

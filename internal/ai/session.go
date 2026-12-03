@@ -13,7 +13,7 @@ import (
 	"sort"
 	"time"
 
-	"stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/git"
 )
 
 const (

@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
-	"stai/internal/i18n"
-	"stai/internal/mergetool"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/mergetool"
 )
 
 func TestFixture_mergetool_no_tty_terminal(t *testing.T) {
@@ -49,6 +50,9 @@ func TestFixture_mergetool_no_tty_terminal(t *testing.T) {
 	})
 
 	t.Run("no-terminal", func(t *testing.T) {
+		if runtime.GOOS == "darwin" {
+			t.Skip("non-macOS refusal path; see launcher-error on darwin")
+		}
 		// This VM is not macOS. The real launcher must refuse.
 		dir := t.TempDir()
 		merged := filepath.Join(dir, "merged.txt")
@@ -150,6 +154,9 @@ func TestFixture_mergetool_no_tty_terminal(t *testing.T) {
 	})
 
 	t.Run("english", func(t *testing.T) {
+		if runtime.GOOS == "darwin" {
+			t.Skip("non-macOS refusal path; see launcher-error on darwin")
+		}
 		prev := i18n.Current()
 		i18n.SetLang("en")
 		t.Cleanup(func() { i18n.SetLang(prev) })
@@ -189,9 +196,13 @@ func TestNoTTYRelativePathsStayTextConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantRepo := repo
+	if resolved, rerr := filepath.EvalSymlinks(repo); rerr == nil {
+		wantRepo = resolved
+	}
 	for _, p := range []string{base, local, remote, merged} {
-		if !filepath.IsAbs(p) || !strings.HasPrefix(p, repo) {
-			t.Fatalf("path %q is not absolute inside %s", p, repo)
+		if !filepath.IsAbs(p) || !strings.HasPrefix(p, wantRepo) {
+			t.Fatalf("path %q is not absolute inside %s", p, wantRepo)
 		}
 	}
 	cmd := mergetoolTerminalCommand("/bin/stai", base, local, remote, merged, "/status")

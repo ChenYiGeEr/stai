@@ -5,7 +5,7 @@ set -euo pipefail
 # Pinned to v0.1.0. Safe to re-run.
 
 VERSION="v0.1.0"
-REPO="github.com/chenyiGeEr/stai"
+REPO="github.com/ChenYiGeEr/stai"
 
 DRY_RUN=false
 if [ "${1:-}" = "--dry-run" ] || [ "${1:-}" = "-n" ]; then

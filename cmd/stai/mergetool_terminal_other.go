@@ -6,7 +6,7 @@ import (
 	"context"
 	"errors"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // openMergetoolTerminal refuses to open a terminal outside macOS.

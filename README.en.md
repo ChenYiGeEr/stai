@@ -26,9 +26,10 @@ variable overrides it temporarily.
 | File explanation | `stai explain <file>` | ✅ Available (M3-C) |
 | Commit split suggestion | `stai split` | ✅ Available (M3-C) |
 | Changelog generation | `stai changelog [since]` | ✅ Available (M3-C) |
+| Review patch adoption | `stai apply-fixes` | ✅ Available |
 | Configuration wizard | `stai config` | ✅ Available |
 | Setup diagnosis | `stai doctor` | ✅ Available |
-| Conflict resolution assist | `stai mergetool` | 🚧 Not implemented (M3) — prints a hint only |
+| Conflict resolution assist | `stai mergetool` | ✅ Available (text conflicts) |
 
 ## Prerequisites
 
@@ -507,12 +508,14 @@ go run ./cmd/stai help         # command help
 ## Layout
 
 ```
-cmd/stai/        CLI entrypoint and subcommands (gen / hook / review / pr / pr-title / review-branch / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp)
-internal/ai      OpenAI-compatible client; commit/PR-title/PR-description/stash/explain/split/changelog generation and staged/branch review (bilingual prompts), review cache and sessions
-internal/config  layered configuration loading
-internal/git     git command wrappers (staged diff, branch diff, working-tree diff, git log, tags, hook paths)
-internal/i18n    zh/en CLI string tables and language switching
-docs/            design notes (design.md)
+cmd/stai/            CLI entrypoint and subcommands (gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp)
+internal/ai          OpenAI-compatible client; commit/PR-title/PR-description/stash/explain/split/changelog generation, staged/branch review (bilingual prompts), merge-hunk advice, review cache and sessions
+internal/applyfixes  review patch parsing, path safety validation, manifest handling and per-entry interactive adoption
+internal/config      layered configuration loading
+internal/git         git command wrappers (staged diff, branch diff, working-tree diff, git log, tags, hook paths)
+internal/i18n        zh/en CLI string tables and language switching
+internal/mergetool   text conflict parsing, non-text conflict rejection and per-hunk interactive session
+docs/                design notes (design.md) and slice proofs (proofs/)
 ```
 
 ## Security
@@ -541,6 +544,14 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
   Acceptance: ⌥P generates a PR description in SourceTree; review-branch
   reuses M2's review pipeline on branch diffs via action and hook; all new
   actions deliver via the clipboard without changing window focus.
-- **M3 — conflict resolution assist**: `stai mergetool` wired into
-  `git config mergetool`, offering per-hunk "explain + recommend +
-  accept/edit yourself" interaction.
+- **Text conflict resolution assist** (done): `stai mergetool` wired into
+  `git config mergetool`, offering per-hunk "explain + recommend + preview +
+  write after explicit key choice" interaction, launching Terminal.app on macOS
+  when invoked without a TTY.
+- **Review patch adoption** (done): `stai review` / `stai review-branch` emit
+  adoptable unified diff previews and a patch manifest; `stai apply-fixes`
+  checks and previews each patch and writes only after pressing `a`.
+- **Upcoming slices** (approved order in [docs/design.md](docs/design.md)):
+  `split --apply` → three read-only MCP tools (`generate_commit_message`,
+  `generate_pr_description`, `explain_file`) → `auto_apply` → non-text conflict
+  handling.

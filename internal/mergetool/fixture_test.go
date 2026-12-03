@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 func TestMain(m *testing.M) {

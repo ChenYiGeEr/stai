@@ -14,8 +14,8 @@ import (
 	"sort"
 	"time"
 
-	"stai/internal/config"
-	"stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
 )
 
 const (

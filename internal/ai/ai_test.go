@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/config"
 )
 
 // testCommit returns the default commit rules.

@@ -12,10 +12,10 @@ import (
 	"syscall"
 	"time"
 
-	"stai/internal/ai"
-	"stai/internal/color"
-	"stai/internal/config"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/color"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // inputReader wraps stdin so prompts can be tested or redirected consistently.

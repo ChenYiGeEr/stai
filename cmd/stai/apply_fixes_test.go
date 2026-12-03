@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 func TestApplyFixesRejectsBulkFlags(t *testing.T) {
@@ -106,7 +106,7 @@ func TestApplyFixesNotARepo(t *testing.T) {
 }
 
 func TestHooksAndMCPDoNotCallApplyFixes(t *testing.T) {
-	for _, name := range []string{"hook_cmds.go", "mcp.go", "install_cmds.go", "mergetool.go", "review_loop_gen.go"} {
+	for _, name := range []string{"hook_cmds.go", "mcp.go", "install_cmds.go", "mergetool.go"} {
 		b, err := os.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stai/internal/applyfixes"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/applyfixes"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // cmdApplyFixes implements `stai apply-fixes`. It never opens Terminal.app.
