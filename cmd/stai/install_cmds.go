@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"strings"
 
-	"stai/internal/config"
-	"stai/internal/git"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 const staiHookMarker = "installed by stai"

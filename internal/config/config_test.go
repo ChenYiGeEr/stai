@@ -509,3 +509,24 @@ func TestValidateRejectsBadRuleGlob(t *testing.T) {
 		t.Errorf("validate() should reject a malformed include glob")
 	}
 }
+
+func TestLegacyReviewLoopSectionIgnored(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	raw := `
+[review_loop]
+max_iterations = 5
+timeout = 120
+strict = true
+fix_prompt_path = "/tmp/prompt.txt"
+mcp_timeout = 15
+no_mcp_fallback = true
+`
+	if err := os.WriteFile(p, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	if err := loadFile(&cfg, p); err != nil {
+		t.Fatalf("legacy [review_loop] section should be ignored, got error: %v", err)
+	}
+}

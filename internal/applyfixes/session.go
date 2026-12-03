@@ -7,7 +7,7 @@ import (
 	"os"
 	"strings"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // Options is one apply-fixes invocation. TTY must be true only when the

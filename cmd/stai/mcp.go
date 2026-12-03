@@ -12,8 +12,8 @@ import (
 	"strings"
 	"syscall"
 
-	"stai/internal/config"
-	"stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
 )
 
 // cmdMCP implements "stai mcp": a Model Context Protocol server over stdio

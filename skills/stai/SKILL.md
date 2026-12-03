@@ -51,11 +51,11 @@ Exit codes matter for automation:
 
 Agent-useful flags:
 
-- `--strict` — exit 1 when any high-severity finding exists. Use when the user
-  asks for a blocking review / quality gate. Note the **double dash**; `-strict`
-  is not recognized by stai.
-- `--format json --output <file>` — machine-readable findings written to a
-  file; prefer this when you need to parse or fix findings programmatically.
+- `--strict` (or `-strict`) — exit 1 when any high-severity finding exists.
+  Use when the user asks for a blocking review / quality gate.
+- `--format json --output <file>` — machine-readable findings (with optional
+  `patch` field when adoptable) written to a file; prefer this when you need to
+  parse or fix findings programmatically.
 - `--no-cache` — bypass the local result cache; use when the user suspects a time-out or the findings look out of sync.
 - `--no-color` — strip ANSI escapes; use when capturing output to a file.
 
@@ -116,9 +116,10 @@ fallback, and remove it immediately after the stai command finishes.
 
 ## Common pitfalls
 
-- **Wrong flag syntax.** stai uses GNU-style long flags with two dashes:
-  `--strict`, `--no-cache`, `--no-color`. A single dash like `-strict` is
-  ignored and the review runs non-blocking.
+- **Flag placement.** Go's `flag` parser stops at the first positional argument
+  (the `<repo>` path), so pass flags **before** `<repo>` (e.g.,
+  `stai review --strict <repo>`, not `stai review <repo> --strict`). Both single
+  and double dashes (`-strict` / `--strict`) work.
 - **Empty staged diff.** `stai gen` and `stai review` read staged changes only.
   If the user sees exit code 2, tell them to `git add` first.
 - **Missing base ref for PR / review-branch.** The default base is `origin/main`.
@@ -133,7 +134,9 @@ fallback, and remove it immediately after the stai command finishes.
 
 ## Adjacent commands (mention only when relevant)
 
+- `stai apply-fixes [repo]` (`--dry-run` supported) — interactively check, preview, and apply adoptable patches from `.git/stai-review-fixes.json` (requires a TTY and explicit `a` confirmation per patch; never run non-interactively to auto-write).
+- `stai mergetool --base <B> --local <L> --remote <R> --merged <M>` — interactive per-hunk text conflict resolver wired into `git mergetool` (writes `$MERGED` only after explicit key choices).
 - `stai split <repo>` — suggest how to split the staged diff into logical commits.
 - `stai stash-msg <repo>` — one-line stash message from the working-tree diff.
-- `stai explain <repo> -file=<f>` — 2-5 sentence explanation of a file.
+- `stai explain -file=<f> -repo=<r>` — 2-5 sentence explanation of a file.
 - `stai changelog [since]` — categorized changelog since a tag/ref.

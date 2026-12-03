@@ -7,13 +7,13 @@ One install. AI assistance for your SourceTree git workflow.
 **macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh | bash
 ```
 
 > Piping a script straight into a shell runs it sight-unseen. If you'd rather read it first, download then run:
 >
 > ```bash
-> curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh -o install.sh
+> curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh -o install.sh
 > # review install.sh
 > bash install.sh
 > ```
@@ -24,7 +24,7 @@ What it does:
 
 - Checks that Go 1.23+ is installed (stai needs the Go toolchain);
 - Auto-detects a writable directory already in your PATH (prefers `~/.local/bin`, then `~/bin`, then `/usr/local/bin`);
-- Installs the `stai` binary via `go install github.com/chenyiGeEr/stai/cmd/stai@v0.1.0`;
+- Installs the `stai` binary via `go install github.com/ChenYiGeEr/stai/cmd/stai@v0.1.0`;
 - **Does not modify the current repository** and **does not touch SourceTree**.
 
 After installation, run `stai install` from any git repository root to set up hooks and SourceTree custom actions.
@@ -32,7 +32,7 @@ After installation, run `stai install` from any git repository root to set up ho
 Want to preview before installing? Use `--dry-run`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh | bash -s -- --dry-run
+curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh | bash -s -- --dry-run
 ```
 
 ## Install options
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 | Method | Command | When to use |
 |---|---|---|
 | **One-liner (recommended)** | `curl -fsSL .../install.sh \| bash` | Quick install; requires Go |
-| **`go install`** | `go install github.com/chenyiGeEr/stai/cmd/stai@latest` | You already use the Go toolchain |
+| **`go install`** | `go install github.com/ChenYiGeEr/stai/cmd/stai@latest` | You already use the Go toolchain |
 | **Build from source** | `git clone ... && cd stai && go build -o stai ./cmd/stai` | You want to modify or debug |
 
 > If you use `go install` or build from source, place the resulting `stai` binary in a directory on your PATH (e.g. `~/.local/bin`).
@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 ## Build from source
 
 ```bash
-git clone https://github.com/chenyiGeEr/stai.git
+git clone https://github.com/ChenYiGeEr/stai.git
 cd stai
 go build -o stai ./cmd/stai
 

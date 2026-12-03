@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 const fixtureExe = "/opt/stai/bin/stai"

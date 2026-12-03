@@ -22,6 +22,7 @@ func initRepo(t *testing.T) string {
 		}
 	}
 	run("init", "-q")
+	run("symbolic-ref", "HEAD", "refs/heads/main")
 	run("config", "user.email", "test@example.test")
 	run("config", "user.name", "stai")
 	return dir

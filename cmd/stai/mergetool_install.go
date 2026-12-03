@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 const (

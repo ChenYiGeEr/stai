@@ -7,7 +7,7 @@ import (
 	"os/exec"
 	"strings"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // sourceTreeProcessNames are the only names install and doctor treat as a

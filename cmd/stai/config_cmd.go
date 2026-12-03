@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"os"
 
-	"stai/internal/color"
-	"stai/internal/config"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/color"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // cmdConfig implements "stai config". With -path it prints the global config

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // SuggestMergeHunk asks the model for one conflict hunk. A provider error

@@ -141,11 +141,19 @@ func gitConflictKind(mergedPath string) (conflictKind, bool) {
 	if err != nil {
 		return 0, false
 	}
-	root, err := gitOutput(filepath.Dir(abs), "rev-parse", "--show-toplevel")
+	dir := filepath.Dir(abs)
+	if resolvedDir, rerr := filepath.EvalSymlinks(dir); rerr == nil {
+		abs = filepath.Join(resolvedDir, filepath.Base(abs))
+		dir = resolvedDir
+	}
+	root, err := gitOutput(dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return 0, false
 	}
 	root = strings.TrimSpace(root)
+	if resolvedRoot, rerr := filepath.EvalSymlinks(root); rerr == nil {
+		root = resolvedRoot
+	}
 	rel, err := filepath.Rel(root, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return 0, false

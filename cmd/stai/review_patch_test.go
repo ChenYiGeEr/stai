@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"stai/internal/applyfixes"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/applyfixes"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 func TestFixture_review_patch_preview(t *testing.T) {

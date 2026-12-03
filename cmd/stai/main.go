@@ -10,10 +10,10 @@ import (
 	"os"
 	"strings"
 
-	"stai/internal/ai"
-	"stai/internal/color"
-	"stai/internal/config"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/color"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 const version = "v0.1.0"
@@ -87,8 +87,6 @@ func main() {
 		cmdHook(args)
 	case "review":
 		cmdReview(args)
-	case "review-loop-gen":
-		cmdReviewLoopGen(args)
 	case "apply-fixes":
 		cmdApplyFixes(args)
 	case "mcp":
@@ -123,7 +121,7 @@ func usage() {
 		cmds  []string
 	}{
 		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "changelog"}},
-		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes", "review-loop-gen"}},
+		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes"}},
 		{i18n.T("usage_group_explain"), []string{"explain"}},
 		{i18n.T("usage_group_setup"), []string{"install", "uninstall", "config", "doctor", "mcp", "version"}},
 		{i18n.T("usage_group_system"), []string{"hook", "mergetool"}},

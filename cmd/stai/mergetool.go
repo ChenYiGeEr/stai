@@ -10,9 +10,9 @@ import (
 	"os/signal"
 	"time"
 
-	"stai/internal/ai"
-	"stai/internal/i18n"
-	"stai/internal/mergetool"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/mergetool"
 )
 
 // cmdMergetool resolves one text file passed by git mergetool.

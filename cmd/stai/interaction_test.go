@@ -14,9 +14,9 @@ import (
 	"sync"
 	"testing"
 
-	"stai/internal/ai"
-	"stai/internal/config"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 type recordedNote struct {

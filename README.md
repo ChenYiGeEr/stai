@@ -10,13 +10,13 @@ stai 是一个独立的命令行工具，通过 Git 标准机制（钩子、自�
 CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查报告等）的语言由 `[global] lang` 控制，
 默认为 `zh-CN`（中文）；设为 `en` 则全部切换为英文。环境变量 `STAI_LANG` 可临时覆盖。
 
-提供四类能力：
+提供五类能力：
 
 1. **commit 信息生成** —— 读暂存区 diff，按 Conventional Commits 生成提交信息（已可用）；
-2. **提交前 code review** —— 对暂存区做 AI 审查，输出问题清单，可选严格模式阻断提交（已可用）；
+2. **提交前 code review** —— 对暂存区做 AI 审查，输出问题清单与可采纳补丁预览，可选严格模式阻断提交，支持 `stai apply-fixes` 逐条确认写入（已可用）；
 3. **分支级辅助** —— PR 描述/标题生成、分支 diff review、stash message 生成（已可用）；
 4. **代码/提交辅助** —— 解释选中文件、建议 commit 拆分、生成 changelog（已可用）；
-5. **冲突合并协助** —— 接管 mergetool，逐冲突块给出解释与推荐解法（规划中，M3）。
+5. **冲突合并协助** —— 接管 `git mergetool`，逐文本冲突块给出解释、推荐与预览，按键确认后写入 `$MERGED`（已可用）。
 
 ## 状态
 
@@ -31,9 +31,10 @@ CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查�
 | 文件解释 | `stai explain <file>` | ✅ 可用（M3-C） |
 | commit 拆分建议 | `stai split` | ✅ 可用（M3-C） |
 | changelog 生成 | `stai changelog [since]` | ✅ 可用（M3-C） |
+| 审查补丁采纳 | `stai apply-fixes` | ✅ 可用 |
 | 配置向导 | `stai config` | ✅ 可用 |
 | 安装诊断 | `stai doctor` | ✅ 可用 |
-| 冲突合并协助 | `stai mergetool` | 🚧 未实现（M3），目前仅打印提示 |
+| 冲突合并协助 | `stai mergetool` | ✅ 可用（文本冲突） |
 
 ## 前置条件
 
@@ -419,12 +420,14 @@ go run ./cmd/stai help         # 查看命令帮助
 ## 目录结构
 
 ```
-cmd/stai/        CLI 入口与子命令（gen / hook / review / pr / pr-title / review-branch / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp）
-internal/ai      OpenAI 兼容接口客户端、提交信息/PR 描述/PR 标题/stash 信息/文件解释/拆分建议/changelog 生成与提交前/分支审查（中英双语提示词）、review 缓存与会话
-internal/config  分层配置加载
-internal/git     git 命令封装（暂存区 diff、分支 diff、工作树 diff、git log、标签、钩子路径）
-internal/i18n    CLI 文案中英对照表与语言切换
-docs/            设计说明（design.md）
+cmd/stai/            CLI 入口与子命令（gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp）
+internal/ai          OpenAI 兼容接口客户端、提交信息/PR 描述/PR 标题/stash 信息/文件解释/拆分建议/changelog 生成、提交前/分支审查（中英双语提示词）、冲突块建议、review 缓存与会话
+internal/applyfixes  审查补丁解析、路径安全校验、清单管理与交互式逐条采纳
+internal/config      分层配置加载
+internal/git         git 命令封装（暂存区 diff、分支 diff、工作树 diff、git log、标签、钩子路径）
+internal/i18n        CLI 文案中英对照表与语言切换
+internal/mergetool   文本冲突解析、非文本冲突分类拦截与逐块交互会话
+docs/                设计说明（design.md）与切片验收记录（proofs/）
 ```
 
 ## 安全
@@ -447,5 +450,8 @@ docs/            设计说明（design.md）
   `stai split`（commit 拆分建议）、`stai changelog`（changelog 生成）。
   验收标准：SourceTree 中 ⌥P 生成 PR 描述；review-branch 动作/钩子在分支 diff 上复用 M2 的审查能力；
   新增动作均通过剪贴板交付结果，不切换窗口焦点。
-- **M3 — 冲突合并协助**：`stai mergetool` 接入 `git config mergetool`，
-  逐冲突块提供「解释 + 推荐 + 采纳/自行修改」的交互界面。
+- **文本冲突合并协助**（已完成）：`stai mergetool` 接入 `git config mergetool`，
+  逐文本冲突块提供「解释 + 推荐 + 预览 + 按键选择后写入」的交互界面，macOS 无 TTY 时通过 Terminal.app 回传退出码。
+- **审查补丁采纳**（已完成）：`stai review` / `stai review-branch` 产出可采纳统一 diff 预览与清单，
+  `stai apply-fixes` 逐条检查与预览，仅在按 `a` 后写入工作区。
+- **后续切片**（规划顺序见 [docs/design.md](docs/design.md)）：`split --apply` → 三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）→ `auto_apply` → 非文本冲突处理。

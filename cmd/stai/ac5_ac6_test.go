@@ -15,7 +15,7 @@ import (
 	"strings"
 	"testing"
 
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 func TestFixture_hook_never_apply_fixes(t *testing.T) {

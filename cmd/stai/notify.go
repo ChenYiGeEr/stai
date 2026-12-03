@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"stai/internal/config"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // notifyScript is the existing notification channel: osascript

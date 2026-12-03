@@ -7,13 +7,13 @@
 **macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh | bash
 ```
 
 > 直接管道执行脚本意味着你没有预先查看。如果你想先审查，可以下载后执行：
 >
 > ```bash
-> curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh -o install.sh
+> curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh -o install.sh
 > # 审查 install.sh
 > bash install.sh
 > ```
@@ -24,7 +24,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 
 - 检查是否已安装 Go 1.23+（stai 需要 Go 工具链）；
 - 自动找一个可写且在 PATH 中的目录（优先 `~/.local/bin`，其次 `~/bin`，最后 `/usr/local/bin`）；
-- 通过 `go install github.com/chenyiGeEr/stai/cmd/stai@v0.1.0` 安装 `stai` 二进制；
+- 通过 `go install github.com/ChenYiGeEr/stai/cmd/stai@v0.1.0` 安装 `stai` 二进制；
 - **不修改当前仓库**，也**不写入 SourceTree 配置**。
 
 安装完成后，在任意 git 仓库根目录执行 `stai install` 来写入钩子和 SourceTree 自定义操作。
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 想先预览安装行为？使用 `--dry-run`：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh | bash -s -- --dry-run
+curl -fsSL https://raw.githubusercontent.com/ChenYiGeEr/stai/v0.1.0/install.sh | bash -s -- --dry-run
 ```
 
 ## 安装方式一览
@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 | 方式 | 命令 | 适用场景 |
 |---|---|---|
 | **One-liner（推荐）** | `curl -fsSL .../install.sh \| bash` | 快速安装，需要 Go |
-| **`go install`** | `go install github.com/chenyiGeEr/stai/cmd/stai@latest` | 习惯 Go 工具链 |
+| **`go install`** | `go install github.com/ChenYiGeEr/stai/cmd/stai@latest` | 习惯 Go 工具链 |
 | **源码构建** | `git clone ... && cd stai && go build -o stai ./cmd/stai` | 需要修改或调试 |
 
 > 如果你使用 `go install` 或源码构建，请把生成的 `stai` 二进制放到 PATH 中的目录（例如 `~/.local/bin`）。
@@ -55,7 +55,7 @@ curl -fsSL https://raw.githubusercontent.com/chenyiGeEr/stai/v0.1.0/install.sh |
 ## 源码构建
 
 ```bash
-git clone https://github.com/chenyiGeEr/stai.git
+git clone https://github.com/ChenYiGeEr/stai.git
 cd stai
 go build -o stai ./cmd/stai
 

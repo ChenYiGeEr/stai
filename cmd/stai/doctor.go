@@ -10,11 +10,11 @@ import (
 	"strings"
 	"time"
 
-	"stai/internal/ai"
-	"stai/internal/color"
-	"stai/internal/config"
-	"stai/internal/git"
-	"stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/color"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // cmdDoctor implements "stai doctor": a quick self-check of the stai setup.
