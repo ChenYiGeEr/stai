@@ -84,6 +84,78 @@ func WorkingTreeDiffDirExclude(dir string, exclude []string) ([]byte, error) {
 	return runGitDiff(dir, []string{"diff", "HEAD", "--no-ext-diff", "--no-color"}, exclude)
 }
 
+// RevDiffDirExclude returns the unified diff for a single commit SHA/ref
+// (via `git show --format=`) or a revision range containing ".." (via
+// `git diff`), applying exclude pathspecs. Rejects flag-like revisions.
+func RevDiffDirExclude(dir, rev string, exclude []string) ([]byte, error) {
+	rev = strings.TrimSpace(rev)
+	if rev == "" || strings.HasPrefix(rev, "-") {
+		return nil, fmt.Errorf("git diff: invalid revision %q", rev)
+	}
+	if strings.Contains(rev, "..") {
+		return runGitDiff(dir, []string{"diff", rev, "--no-ext-diff", "--no-color"}, exclude)
+	}
+	return runGitDiff(dir, []string{"show", "--format=", "--no-ext-diff", "--no-color", rev}, exclude)
+}
+
+// ShowCommitDir returns commit metadata (header + message + stat) plus patch
+// for a single commit SHA/ref, with optional exclude pathspecs.
+func ShowCommitDir(dir, rev string, exclude []string) ([]byte, error) {
+	rev = strings.TrimSpace(rev)
+	if rev == "" || strings.HasPrefix(rev, "-") || strings.Contains(rev, "..") {
+		return nil, fmt.Errorf("git show: invalid commit %q", rev)
+	}
+	return runGitDiff(dir, []string{"show", "--no-ext-diff", "--no-color", "--stat", "--patch", rev}, exclude)
+}
+
+// LineHistoryDir returns the evolution history for lines [startLine, endLine]
+// of relFile (repo-relative slash path) using `git log -L`.
+func LineHistoryDir(dir, relFile string, startLine, endLine, maxCommits int) ([]byte, error) {
+	relFile = strings.TrimSpace(relFile)
+	if relFile == "" || strings.HasPrefix(relFile, "-") {
+		return nil, fmt.Errorf("git log -L: invalid file %q", relFile)
+	}
+	if startLine < 1 || endLine < startLine {
+		return nil, fmt.Errorf("git log -L: invalid line range %d..%d", startLine, endLine)
+	}
+	if maxCommits <= 0 {
+		maxCommits = 10
+	}
+	if maxCommits > 30 {
+		maxCommits = 30
+	}
+	spec := fmt.Sprintf("%d,%d:%s", startLine, endLine, relFile)
+	args := []string{"log", fmt.Sprintf("-n%d", maxCommits), "--no-color", "-L", spec}
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	out, err := runGit(args...)
+	if err != nil {
+		return nil, fmt.Errorf("git log -L: %w", err)
+	}
+	return out, nil
+}
+
+// BranchLogDir returns commit subjects and bodies for commits in baseRef..HEAD
+// (the commits ahead of baseRef on the current branch).
+func BranchLogDir(dir, baseRef string) ([]byte, error) {
+	if baseRef == "" {
+		baseRef = "origin/main"
+	}
+	if strings.HasPrefix(baseRef, "-") {
+		return nil, fmt.Errorf("git log: invalid base ref %q", baseRef)
+	}
+	args := []string{"log", baseRef + "..HEAD", "--no-decorate", "--no-color", "--format=- %h %s%n%b"}
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	out, err := runGit(args...)
+	if err != nil {
+		return nil, fmt.Errorf("git log: %w", err)
+	}
+	return out, nil
+}
+
 func runGitDiff(dir string, baseArgs []string, exclude []string) ([]byte, error) {
 	args := make([]string, 0, len(baseArgs)+2+len(exclude)*2)
 	if dir != "" {

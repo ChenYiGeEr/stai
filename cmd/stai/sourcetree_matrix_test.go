@@ -57,8 +57,8 @@ func TestAC4_InstallContextMatrixAndBoolTypes(t *testing.T) {
 			a.ShowFullOutput != w.ShowFullOutput || a.Display != w.Shortcut {
 			t.Fatalf("action[%d] = %+v, want %+v", i, a, w)
 		}
-		if strings.Contains(a.Params, "$SHA") {
-			t.Fatalf("action %q must not reference $SHA: %q", a.Caption, a.Params)
+		if strings.Contains(a.Params, "$SHA") != a.LogAction {
+			t.Fatalf("action %q logAction=%v must match $SHA presence in params %q", a.Caption, a.LogAction, a.Params)
 		}
 		if a.SeparateWindow {
 			t.Fatalf("action %q must keep separateWindow=false", a.Caption)

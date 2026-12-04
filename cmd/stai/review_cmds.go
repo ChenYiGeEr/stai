@@ -49,9 +49,20 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 	outputFlag := fs.String("output", "", "write output to file instead of stdout (json format only)")
 	resumeFlag := fs.String("resume", "", "resume an interrupted review by session id")
 	statsFlag := fs.Bool("stats", false, "print token usage and elapsed time to stderr")
+	var revFlag *string
+	if !isBranch {
+		revFlag = fs.String("rev", "", "review a historical commit or commit range (e.g. HEAD~1 or main..HEAD)")
+	}
 	fs.Parse(args)
 	if *formatFlag != "text" && *formatFlag != "json" {
 		fatal(fmt.Errorf("invalid -format %q (want text or json)", *formatFlag))
+	}
+	rev := ""
+	if revFlag != nil {
+		rev = strings.TrimSpace(*revFlag)
+		if strings.HasPrefix(rev, "-") {
+			fatal(fmt.Errorf("invalid -rev %q: must not start with '-'", rev))
+		}
 	}
 
 	repoDir, err := resolveRepoDir(fs.Arg(0))
@@ -67,6 +78,10 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 		logf("review-branch start args=%q model=%s base_url=%s base=%s temperature=%v", args, reviewModel, reviewBaseURL, baseRef, reviewTemperature)
 		diff, err = git.BranchDiffDirExclude(repoDir, baseRef, cfg.Global.IgnorePatterns)
 		rawCheck = func() ([]byte, error) { return git.BranchDiffDir(repoDir, baseRef) }
+	} else if rev != "" {
+		logf("review rev=%q start args=%q model=%s base_url=%s temperature=%v", rev, args, reviewModel, reviewBaseURL, reviewTemperature)
+		diff, err = git.RevDiffDirExclude(repoDir, rev, cfg.Global.IgnorePatterns)
+		rawCheck = func() ([]byte, error) { return git.RevDiffDirExclude(repoDir, rev, nil) }
 	} else {
 		logf("review start args=%q model=%s base_url=%s temperature=%v", args, reviewModel, reviewBaseURL, reviewTemperature)
 		diff, err = git.StagedDiffDirExclude(repoDir, cfg.Global.IgnorePatterns)
@@ -76,9 +91,11 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 	if len(bytes.TrimSpace(diff)) == 0 {
 		if len(cfg.Global.IgnorePatterns) > 0 {
 			if rawDiff, rerr := rawCheck(); rerr == nil && len(bytes.TrimSpace(rawDiff)) > 0 {
-				syncReviewManifest(cfg, repoDir, command, nil, nil)
+				if rev == "" {
+					syncReviewManifest(cfg, repoDir, command, nil, nil)
+				}
 				if code := presentReviewResult(cfg, repoDir, nil, nil, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
-					os.Exit(code)
+					exitFunc(code)
 				}
 				return
 			}
@@ -87,8 +104,14 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 			fmt.Fprintf(os.Stderr, i18n.T("ahead_none")+"\n", cfg.PrePush.BaseRef)
 			return
 		}
+		if rev != "" {
+			fmt.Fprintf(os.Stderr, "stai: "+i18n.T("rev_empty")+"\n", rev)
+			exitFunc(2)
+			return
+		}
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("staged_empty"))
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -110,9 +133,12 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 		fmt.Fprintf(os.Stderr, "stai: stats requests=%d tokens=%d (prompt=%d, completion=%d) elapsed=%s\n",
 			usage.Requests, usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens, time.Since(started).Round(time.Millisecond))
 	}
-	syncReviewManifest(cfg, repoDir, command, diff, findings)
+	if rev == "" {
+		syncReviewManifest(cfg, repoDir, command, diff, findings)
+	}
 	if code := presentReviewResult(cfg, repoDir, findings, err, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
-		os.Exit(code)
+		exitFunc(code)
+		return
 	}
 
 	strictEnabled := *strictFlag || cfg.Review.Strict

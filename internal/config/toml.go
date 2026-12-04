@@ -277,6 +277,10 @@ func set(cfg *Config, section, key, raw string) error {
 		err = setString(raw, &cfg.SourceTree.PRTitleActionCaption)
 	case "sourcetree.explain_action_caption":
 		err = setString(raw, &cfg.SourceTree.ExplainActionCaption)
+	case "sourcetree.explain_commit_action_caption":
+		err = setString(raw, &cfg.SourceTree.ExplainCommitActionCaption)
+	case "sourcetree.review_commit_action_caption":
+		err = setString(raw, &cfg.SourceTree.ReviewCommitActionCaption)
 	case "sourcetree.split_action_caption":
 		err = setString(raw, &cfg.SourceTree.SplitActionCaption)
 	case "sourcetree.changelog_action_caption":

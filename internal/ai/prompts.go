@@ -505,3 +505,54 @@ func changelogSystemPrompt(_ config.Commit, en bool) string {
 4. 合并语义重复的提交,去除 chore/ci/style 等无用户价值的条目。
 5. 如果提交信息不足,可以简单写 "常规维护与重构"。`
 }
+
+func explainCommitUserLead(rev string, en bool) string {
+	if en {
+		return fmt.Sprintf("Explain the following git commit (%s):", rev)
+	}
+	return fmt.Sprintf("请解释以下 git 提交 (%s) 的改动与动机:", rev)
+}
+
+func explainCommitSystemPrompt(en bool) string {
+	if en {
+		return `You are a senior engineer explaining a historical git commit to a colleague. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. Summarize in 3-6 concise sentences or short bullets: (a) what changed, (b) the likely motivation/problem solved, and (c) any notable side effects, risks, or caveats.
+3. Base every claim strictly on the commit message and diff provided; do not invent facts.
+4. Output only the explanation itself: no wrapping code fence, no preamble or trailing remarks.`
+	}
+	return `你是资深工程师,向同事解释一条历史 git 提交。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 用 3-6 句简短说明或精炼条目概括:(a) 具体改了什么,(b) 背后的动机/解决的问题,(c) 值得注意的影响、风险或坑点。
+3. 严格依据给定的提交信息与 diff 作答,不要编造未出现的事实。
+4. 只输出解释本身,不要代码围栏包裹整段、不要任何前言或后缀。`
+}
+
+func whyUserLead(target string, en bool) string {
+	if en {
+		return fmt.Sprintf("Explain the history and rationale behind %s based on the following git log -L output:", target)
+	}
+	return fmt.Sprintf("请根据以下 git log -L 演进历史,解释 %s 为什么写成现在这样:", target)
+}
+
+func whySystemPrompt(en bool) string {
+	if en {
+		return `You are a code archaeologist explaining why specific lines of code exist in their current form using git history. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns, commit hashes, and code identifiers).
+2. Summarize concisely in 3-5 sentences or short chronological bullets: (a) why these lines were originally introduced, (b) key bug fixes or constraints that changed them (cite short commit hashes), and (c) what invariants to keep in mind before modifying or removing them.
+3. Base every claim strictly on the provided git history; if history is sparse, say so plainly.
+4. Output only the explanation itself: no wrapping code fence, no preamble or trailing remarks.`
+	}
+	return `你是代码考古专家,根据 git 演进历史向同事解释某几行代码为什么存在以及演变成了现在的样子。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词、commit hash 与代码标识符外,每个字都必须是中文)。
+2. 用 3-5 句简短说明或按时间线的精炼条目概括:(a) 最初为何引入这段代码,(b) 后来经历过哪些关键修坑或约束变更(注明短 commit hash),(c) 以后修改或删除前需要注意什么不变量。
+3. 严格依据给定的 git 历史作答,若提交信息不足请如实说明,不要脑补。
+4. 只输出解释本身,不要代码围栏包裹整段、不要任何前言或后缀。`
+}
+
+func squashUserLead(baseRef string, en bool) string {
+	if en {
+		return fmt.Sprintf("Generate a single clean squash commit message combining all commits ahead of %s:", baseRef)
+	}
+	return fmt.Sprintf("请综合以下领先 %s 的全部提交记录与总 diff,生成一条干净的 squash commit message:", baseRef)
+}

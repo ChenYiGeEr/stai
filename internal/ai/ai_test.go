@@ -2045,3 +2045,78 @@ func TestGeneratePRWithTemplate(t *testing.T) {
 		t.Errorf("prompt did not include repository PR template:\n%s", gotPrompt)
 	}
 }
+
+func TestSlice2Generators(t *testing.T) {
+	setLang(t, "en")
+
+	t.Run("GenerateCommitExplanation", func(t *testing.T) {
+		var gotUser string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req chatRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			gotUser = req.Messages[1].Content
+			json.NewEncoder(w).Encode(reply("This commit adds retry logic."))
+		}))
+		defer srv.Close()
+
+		c := NewClient(srv.URL, "", "test-model", time.Minute)
+		got, err := c.GenerateCommitExplanation(context.Background(), testCommit(), "abc1234", []byte("commit abc1234\n+retry()"))
+		if err != nil {
+			t.Fatalf("GenerateCommitExplanation: %v", err)
+		}
+		if got != "This commit adds retry logic." {
+			t.Errorf("got %q", got)
+		}
+		if !strings.Contains(gotUser, "abc1234") || !strings.Contains(gotUser, "+retry()") {
+			t.Errorf("unexpected user prompt: %s", gotUser)
+		}
+	})
+
+	t.Run("GenerateWhyExplanation", func(t *testing.T) {
+		var gotUser string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req chatRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			gotUser = req.Messages[1].Content
+			json.NewEncoder(w).Encode(reply("Line 10 was added to fix a race condition."))
+		}))
+		defer srv.Close()
+
+		c := NewClient(srv.URL, "", "test-model", time.Minute)
+		got, err := c.GenerateWhyExplanation(context.Background(), testCommit(), "app.go:10,20", []byte("commit 111\nfix race"))
+		if err != nil {
+			t.Fatalf("GenerateWhyExplanation: %v", err)
+		}
+		if !strings.Contains(got, "race condition") {
+			t.Errorf("got %q", got)
+		}
+		if !strings.Contains(gotUser, "app.go:10,20") || !strings.Contains(gotUser, "fix race") {
+			t.Errorf("unexpected user prompt: %s", gotUser)
+		}
+	})
+
+	t.Run("GenerateSquashMsg", func(t *testing.T) {
+		var gotUser string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req chatRequest
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			gotUser = req.Messages[1].Content
+			json.NewEncoder(w).Encode(reply("feat(auth): add token refresh"))
+		}))
+		defer srv.Close()
+
+		c := NewClient(srv.URL, "", "test-model", time.Minute)
+		got, err := c.GenerateSquashMsg(context.Background(), testCommit(), "origin/main",
+			[]byte("a1b2c3d wip\nd4e5f6a fix typo"),
+			[]byte("diff --git a/auth.go b/auth.go\n--- a/auth.go\n+++ b/auth.go\n@@ -1 +1,2 @@\n package auth\n+// refresh\n"))
+		if err != nil {
+			t.Fatalf("GenerateSquashMsg: %v", err)
+		}
+		if got != "feat(auth): add token refresh" {
+			t.Errorf("got %q", got)
+		}
+		if !strings.Contains(gotUser, "origin/main") || !strings.Contains(gotUser, "a1b2c3d wip") || !strings.Contains(gotUser, "auth.go") {
+			t.Errorf("unexpected user prompt:\n%s", gotUser)
+		}
+	})
+}

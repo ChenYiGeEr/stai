@@ -221,6 +221,8 @@ type SourceTree struct {
 	StashMsgShortcutDisplay       string // empty when no shortcut
 	PRTitleActionCaption          string // menu caption of the PR title custom action
 	ExplainActionCaption          string // menu caption of the file-explain custom action
+	ExplainCommitActionCaption    string // menu caption of the commit-explain custom action ($SHA)
+	ReviewCommitActionCaption     string // menu caption of the commit-review custom action ($SHA)
 	SplitActionCaption            string // menu caption of the commit-split custom action
 	ChangelogActionCaption        string // menu caption of the changelog custom action
 }
@@ -323,6 +325,8 @@ func Default() Config {
 			StashMsgShortcutDisplay:       "",
 			PRTitleActionCaption:          "AI 生成 PR 标题",
 			ExplainActionCaption:          "AI 解释选中文件",
+			ExplainCommitActionCaption:    "AI 解释选中提交",
+			ReviewCommitActionCaption:     "AI 审查选中提交",
 			SplitActionCaption:            "AI 拆分 commit 建议",
 			ChangelogActionCaption:        "AI 生成 changelog",
 		},

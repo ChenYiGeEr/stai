@@ -231,6 +231,8 @@ model = %q
 # stash_msg_shortcut_display = ""
 # pr_title_action_caption = "AI 生成 PR 标题"
 # explain_action_caption = "AI 解释选中文件"
+# explain_commit_action_caption = "AI 解释选中提交"
+# review_commit_action_caption = "AI 审查选中提交"
 # split_action_caption = "AI 拆分 commit 建议"
 # changelog_action_caption = "AI 生成 changelog"
 
@@ -365,6 +367,8 @@ model = %q
 # stash_msg_shortcut_display = ""
 # pr_title_action_caption = "AI 生成 PR 标题"
 # explain_action_caption = "AI 解释选中文件"
+# explain_commit_action_caption = "AI 解释选中提交"
+# review_commit_action_caption = "AI 审查选中提交"
 # split_action_caption = "AI 拆分 commit 建议"
 # changelog_action_caption = "AI 生成 changelog"
 

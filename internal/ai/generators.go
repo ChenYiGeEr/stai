@@ -301,6 +301,118 @@ func (c *Client) GenerateChangelog(ctx context.Context, cfg config.Commit, input
 	return cleanMessage(raw), nil
 }
 
+// GenerateCommitExplanation explains a single historical commit (metadata + diff).
+func (c *Client) GenerateCommitExplanation(ctx context.Context, cfg config.Commit, rev string, commitShow []byte) (string, error) {
+	en := c.isEnglish()
+	body := string(commitShow)
+	truncated := ""
+	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
+		body = truncateUTF8(body, cfg.MaxDiffChars)
+		truncated = "\n(Note: the commit diff was truncated for length.)"
+	}
+	messages := []chatMessage{
+		{Role: "system", Content: explainCommitSystemPrompt(en)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainCommitUserLead(rev, en), body, truncated)},
+	}
+	raw, err := c.chatText(ctx, messages)
+	if err != nil {
+		return "", err
+	}
+	return cleanMessage(raw), nil
+}
+
+// GenerateWhyExplanation summarizes `git log -L` history for a file line range.
+func (c *Client) GenerateWhyExplanation(ctx context.Context, cfg config.Commit, target string, history []byte) (string, error) {
+	en := c.isEnglish()
+	body := string(history)
+	truncated := ""
+	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
+		body = truncateUTF8(body, cfg.MaxDiffChars)
+		truncated = "\n(Note: the git history was truncated for length.)"
+	}
+	messages := []chatMessage{
+		{Role: "system", Content: whySystemPrompt(en)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", whyUserLead(target, en), body, truncated)},
+	}
+	raw, err := c.chatText(ctx, messages)
+	if err != nil {
+		return "", err
+	}
+	return cleanMessage(raw), nil
+}
+
+// GenerateSquashMsg produces a single Conventional Commits message summarizing
+// a branch's commit log and combined diff (e.g. for rebase squash or PR squash merge).
+func (c *Client) GenerateSquashMsg(ctx context.Context, cfg config.Commit, baseRef string, commitLog, diff []byte) (string, error) {
+	en := c.isEnglish()
+	logStr := strings.TrimSpace(string(commitLog))
+	diffBody := string(diff)
+	truncated := ""
+	maxDiff := cfg.MaxDiffChars
+	if maxDiff > 0 {
+		// Reserve up to 20% of budget for the branch commit log.
+		logBudget := maxDiff / 5
+		if logBudget > 0 && len(logStr) > logBudget {
+			logStr = truncateUTF8(logStr, logBudget) + "\n(Note: commit log truncated.)"
+		}
+		diffBudget := maxDiff - len(logStr)
+		if diffBudget < 1000 {
+			diffBudget = 1000
+		}
+		if len(diffBody) > diffBudget {
+			diffBody = truncateUTF8(diffBody, diffBudget)
+			truncated = "\n(Note: the diff was truncated for length.)"
+		}
+	}
+	files, changedLines := diffStats(diff)
+	var userBuf strings.Builder
+	userBuf.WriteString(diffStatsLine(files, changedLines, en))
+	userBuf.WriteString("\n\n")
+	userBuf.WriteString(squashUserLead(baseRef, en))
+	if logStr != "" {
+		if en {
+			userBuf.WriteString("\n\nCommits in branch:\n")
+		} else {
+			userBuf.WriteString("\n\n分支提交记录:\n")
+		}
+		userBuf.WriteString(logStr)
+	}
+	if en {
+		userBuf.WriteString("\n\nCombined diff:\n")
+	} else {
+		userBuf.WriteString("\n\n合并总 diff:\n")
+	}
+	userBuf.WriteString(diffBody)
+	userBuf.WriteString(truncated)
+
+	messages := []chatMessage{
+		{Role: "system", Content: buildCommitSystemPromptLang(cfg, en)},
+		{Role: "user", Content: userBuf.String()},
+	}
+	raw, err := c.chat(ctx, messages, nil)
+	if err != nil {
+		return "", err
+	}
+	msg := cleanMessage(raw)
+	reason := validateCommitLang(msg, cfg, en)
+	for attempt := 0; reason != "" && attempt < cfg.Retries; attempt++ {
+		messages = append(messages,
+			chatMessage{Role: "assistant", Content: raw},
+			chatMessage{Role: "user", Content: fmt.Sprintf(commitRetryLead(en), reason)},
+		)
+		raw, err = c.chat(ctx, messages, nil)
+		if err != nil {
+			return "", err
+		}
+		msg = cleanMessage(raw)
+		reason = validateCommitLang(msg, cfg, en)
+	}
+	if reason != "" {
+		return "", fmt.Errorf("%s: %s", i18n.T("err_commit_invalid"), reason)
+	}
+	return msg, nil
+}
+
 var conventionalSubject = regexp.MustCompile(`^([a-z]+)(\([^)]*\))?: .+`)
 
 // validateCommit validates msg using the package-level language.

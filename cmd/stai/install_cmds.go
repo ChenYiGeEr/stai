@@ -270,7 +270,7 @@ type staiAction struct {
 	ShowFullOutput bool   `json:"showFullOutput"`
 }
 
-// sourceTreeActions is the single definition of the nine custom actions,
+// sourceTreeActions is the single definition of the eleven custom actions,
 // shared by the JXA installer, the doctor matrix checker, and the manual-
 // fallback printout.
 //
@@ -286,6 +286,8 @@ func sourceTreeActions(st config.SourceTree) []staiAction {
 		{st.ReviewBranchActionCaption, "review-branch -no-color $REPO", st.ReviewBranchShortcutKeyCode, st.ReviewBranchShortcutModifiers, st.ReviewBranchShortcutDisplay, false, false, true, false, true},
 		{st.StashMsgActionCaption, "stash-msg $REPO", st.StashMsgShortcutKeyCode, st.StashMsgShortcutModifiers, st.StashMsgShortcutDisplay, false, false, true, false, false},
 		{st.ExplainActionCaption, "explain -file=$FILE -repo=$REPO", 0, 0, "", true, false, true, false, true},
+		{st.ExplainCommitActionCaption, "explain -commit=$SHA -repo=$REPO", 0, 0, "", false, true, true, false, true},
+		{st.ReviewCommitActionCaption, "review -no-color -rev=$SHA $REPO", 0, 0, "", false, true, true, false, true},
 		{st.SplitActionCaption, "split -repo=$REPO", 0, 0, "", false, false, true, false, true},
 		{st.ChangelogActionCaption, "changelog -repo=$REPO", 0, 0, "", false, false, true, false, true},
 	}
@@ -330,7 +332,7 @@ func installSourceTreeActionsAt(exe string, actions []staiAction, plistPath stri
 // or the configured captions) from actions.plist and returns how many were
 // removed. Other tools' entries are preserved.
 func uninstallSourceTreeActions(exe string, st config.SourceTree) (int, error) {
-	captions, err := json.Marshal([]string{st.ActionCaption, st.ReviewActionCaption, st.PRActionCaption, st.PRTitleActionCaption, st.ReviewBranchActionCaption, st.StashMsgActionCaption, st.ExplainActionCaption, st.SplitActionCaption, st.ChangelogActionCaption})
+	captions, err := json.Marshal([]string{st.ActionCaption, st.ReviewActionCaption, st.PRActionCaption, st.PRTitleActionCaption, st.ReviewBranchActionCaption, st.StashMsgActionCaption, st.ExplainActionCaption, st.ExplainCommitActionCaption, st.ReviewCommitActionCaption, st.SplitActionCaption, st.ChangelogActionCaption})
 	if err != nil {
 		return 0, err
 	}

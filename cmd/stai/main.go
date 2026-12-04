@@ -84,8 +84,12 @@ func main() {
 		cmdStashMsg(args)
 	case "explain":
 		cmdExplain(args)
+	case "why":
+		cmdWhy(args)
 	case "split":
 		cmdSplit(args)
+	case "squash-msg":
+		cmdSquashMsg(args)
 	case "changelog":
 		cmdChangelog(args)
 	case "hook":
@@ -125,9 +129,9 @@ func usage() {
 		title string
 		cmds  []string
 	}{
-		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "changelog"}},
+		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "squash-msg", "changelog"}},
 		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes"}},
-		{i18n.T("usage_group_explain"), []string{"explain"}},
+		{i18n.T("usage_group_explain"), []string{"explain", "why"}},
 		{i18n.T("usage_group_setup"), []string{"install", "uninstall", "config", "doctor", "mcp", "version"}},
 		{i18n.T("usage_group_system"), []string{"hook", "mergetool"}},
 	}

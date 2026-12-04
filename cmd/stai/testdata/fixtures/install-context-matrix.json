@@ -73,6 +73,26 @@
       "shortcut": ""
     },
     {
+      "caption": "AI 解释选中提交",
+      "params": "explain -commit=$SHA -repo=$REPO",
+      "fileAction": false,
+      "logAction": true,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    },
+    {
+      "caption": "AI 审查选中提交",
+      "params": "review -no-color -rev=$SHA $REPO",
+      "fileAction": false,
+      "logAction": true,
+      "repoAction": true,
+      "separateWindow": false,
+      "showFullOutput": true,
+      "shortcut": ""
+    },
+    {
       "caption": "AI 拆分 commit 建议",
       "params": "split -repo=$REPO",
       "fileAction": false,

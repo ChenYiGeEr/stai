@@ -2,7 +2,7 @@
   "id": "doctor-matrix-ok",
   "expect_ok": true,
   "expect_contains": [
-    "SourceTree 自定义操作: 9 个",
+    "SourceTree 自定义操作: 11 个",
     "SourceTree 自定义操作矩阵核对通过",
     "自定义操作是全局的（一次安装对所有仓库生效），Git 钩子需要在每个仓库各自安装"
   ]

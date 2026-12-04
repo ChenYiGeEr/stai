@@ -9,6 +9,8 @@
     "review-branch -no-color $REPO": true,
     "stash-msg $REPO": false,
     "explain -file=$FILE -repo=$REPO": true,
+    "explain -commit=$SHA -repo=$REPO": true,
+    "review -no-color -rev=$SHA $REPO": true,
     "split -repo=$REPO": true,
     "changelog -repo=$REPO": true
   }

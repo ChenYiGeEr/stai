@@ -270,3 +270,111 @@ func TestDiffDirExclude(t *testing.T) {
 		t.Fatal("expected flag-like since ref to be rejected")
 	}
 }
+
+func TestHistoricalAndLineHistory(t *testing.T) {
+	dir := initRepo(t)
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return string(bytes.TrimSpace(out))
+	}
+
+	// Root commit
+	os.WriteFile(filepath.Join(dir, "app.go"), []byte("package main\n\nfunc main() {\n\tprintln(\"v1\")\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go.sum"), []byte("h1:v1\n"), 0o644)
+	run("add", ".")
+	run("commit", "-m", "feat: initial app")
+	rootSHA := run("rev-parse", "HEAD")
+
+	// Branch with 2 commits
+	run("checkout", "-b", "feat-work")
+	os.WriteFile(filepath.Join(dir, "app.go"), []byte("package main\n\nfunc main() {\n\tprintln(\"v2\")\n}\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "go.sum"), []byte("h1:v2\n"), 0o644)
+	run("add", ".")
+	run("commit", "-m", "fix: switch to v2")
+	secondSHA := run("rev-parse", "HEAD")
+
+	os.WriteFile(filepath.Join(dir, "app.go"), []byte("package main\n\nfunc main() {\n\tprintln(\"v3\")\n}\n"), 0o644)
+	run("add", "app.go")
+	run("commit", "-m", "feat: upgrade to v3")
+	thirdSHA := run("rev-parse", "HEAD")
+
+	// Root commit single-rev diff (must work without parent!)
+	rootDiff, err := RevDiffDirExclude(dir, rootSHA, []string{"go.sum"})
+	if err != nil {
+		t.Fatalf("RevDiffDirExclude root: %v", err)
+	}
+	if !bytes.Contains(rootDiff, []byte("app.go")) || bytes.Contains(rootDiff, []byte("go.sum")) {
+		t.Errorf("unexpected root rev diff:\n%s", rootDiff)
+	}
+
+	// Single non-root commit diff with exclude
+	secondDiff, err := RevDiffDirExclude(dir, secondSHA, []string{"go.sum"})
+	if err != nil {
+		t.Fatalf("RevDiffDirExclude single: %v", err)
+	}
+	if !bytes.Contains(secondDiff, []byte("v2")) || bytes.Contains(secondDiff, []byte("go.sum")) {
+		t.Errorf("unexpected single rev diff:\n%s", secondDiff)
+	}
+
+	// Range diff
+	rangeDiff, err := RevDiffDirExclude(dir, rootSHA+".."+thirdSHA, []string{"go.sum"})
+	if err != nil {
+		t.Fatalf("RevDiffDirExclude range: %v", err)
+	}
+	if !bytes.Contains(rangeDiff, []byte("v3")) || bytes.Contains(rangeDiff, []byte("go.sum")) {
+		t.Errorf("unexpected range rev diff:\n%s", rangeDiff)
+	}
+
+	// ShowCommitDir
+	showOut, err := ShowCommitDir(dir, secondSHA, []string{"go.sum"})
+	if err != nil {
+		t.Fatalf("ShowCommitDir: %v", err)
+	}
+	if !bytes.Contains(showOut, []byte("fix: switch to v2")) || !bytes.Contains(showOut, []byte("v2")) || bytes.Contains(showOut, []byte("go.sum")) {
+		t.Errorf("unexpected ShowCommitDir output:\n%s", showOut)
+	}
+
+	// LineHistoryDir
+	hist, err := LineHistoryDir(dir, "app.go", 3, 5, 5)
+	if err != nil {
+		t.Fatalf("LineHistoryDir: %v", err)
+	}
+	if !bytes.Contains(hist, []byte("upgrade to v3")) || !bytes.Contains(hist, []byte("switch to v2")) {
+		t.Errorf("unexpected LineHistoryDir output:\n%s", hist)
+	}
+
+	// BranchLogDir
+	blog, err := BranchLogDir(dir, "main")
+	if err != nil {
+		t.Fatalf("BranchLogDir: %v", err)
+	}
+	if !bytes.Contains(blog, []byte("fix: switch to v2")) || !bytes.Contains(blog, []byte("feat: upgrade to v3")) {
+		t.Errorf("unexpected BranchLogDir output:\n%s", blog)
+	}
+
+	// Option injection & invalid argument guards
+	if _, err := RevDiffDirExclude(dir, "--stat", nil); err == nil {
+		t.Error("expected flag-like rev to be rejected by RevDiffDirExclude")
+	}
+	if _, err := ShowCommitDir(dir, "--format=raw", nil); err == nil {
+		t.Error("expected flag-like rev to be rejected by ShowCommitDir")
+	}
+	if _, err := BranchLogDir(dir, "--all"); err == nil {
+		t.Error("expected flag-like baseRef to be rejected by BranchLogDir")
+	}
+	if _, err := LineHistoryDir(dir, "app.go", 0, 5, 5); err == nil {
+		t.Error("expected startLine <= 0 to be rejected")
+	}
+	if _, err := LineHistoryDir(dir, "app.go", 5, 3, 5); err == nil {
+		t.Error("expected endLine < startLine to be rejected")
+	}
+	if _, err := LineHistoryDir(dir, "-evil.go", 1, 2, 5); err == nil {
+		t.Error("expected flag-like file path to be rejected")
+	}
+}

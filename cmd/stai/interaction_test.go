@@ -495,15 +495,17 @@ func TestShowFullOutputMatrix(t *testing.T) {
 		got[a.Params] = a.ShowFullOutput
 	}
 	want := map[string]bool{
-		"review -no-color $REPO":          true,
-		"gen $REPO":                       false,
-		"pr $REPO":                        true,
-		"pr-title $REPO":                  false,
-		"review-branch -no-color $REPO":   true,
-		"stash-msg $REPO":                 false,
-		"explain -file=$FILE -repo=$REPO": true,
-		"split -repo=$REPO":               true,
-		"changelog -repo=$REPO":           true,
+		"review -no-color $REPO":           true,
+		"gen $REPO":                        false,
+		"pr $REPO":                         true,
+		"pr-title $REPO":                   false,
+		"review-branch -no-color $REPO":    true,
+		"stash-msg $REPO":                  false,
+		"explain -file=$FILE -repo=$REPO":  true,
+		"explain -commit=$SHA -repo=$REPO": true,
+		"review -no-color -rev=$SHA $REPO": true,
+		"split -repo=$REPO":                true,
+		"changelog -repo=$REPO":            true,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("actions = %#v", got)

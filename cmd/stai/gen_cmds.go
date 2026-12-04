@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,6 +31,13 @@ func diffOrFallback(exclude []string, filtered, unfiltered func() ([]byte, error
 	return diff, nil
 }
 
+// writeClipboardFn and logClipboardFn wrap the platform clipboard helpers so
+// tests can capture clipboard output without mutating the host pasteboard.
+var (
+	writeClipboardFn = writeClipboard
+	logClipboardFn   = logClipboard
+)
+
 // deliverClipboard writes text to the clipboard, sends the post-copy
 // notification, logs the verification snapshot, and prints text to stdout
 // (unless alreadyPrinted is true because output was already streamed).
@@ -37,7 +45,7 @@ func diffOrFallback(exclude []string, filtered, unfiltered func() ([]byte, error
 // notification (used by short SourceTree custom actions whose stdout/stderr
 // are hidden).
 func deliverClipboard(cfg config.Config, cmdName, text string, notifyOnErr, alreadyPrinted bool, sendNote func()) {
-	if err := writeClipboard(text); err != nil {
+	if err := writeClipboardFn(text); err != nil {
 		logf("%s clipboard write failed: %v", cmdName, err)
 		msg := fmt.Sprintf(i18n.T("clipboard_failed"), err)
 		if notifyOnErr {
@@ -48,7 +56,7 @@ func deliverClipboard(cfg config.Config, cmdName, text string, notifyOnErr, alre
 		return
 	}
 	sendNote()
-	logClipboard("exit", text)
+	logClipboardFn("exit", text)
 	fmt.Fprintln(os.Stderr, i18n.T("copied"))
 	if !alreadyPrinted {
 		fmt.Println(text)
@@ -231,14 +239,66 @@ func cmdStashMsg(args []string) {
 	deliverClipboard(cfg, "stash-msg", msg, true, false, func() { notify(cfg.Notify.Title, i18n.T("notify_stash"), msg) })
 }
 
-// cmdExplain implements "stai explain [-file <file>] [<file> [repo]]": explain
-// the content of a single file. Designed for SourceTree's $FILE custom-action
-// placeholder, which the registered action passes as -file=$FILE.
+// cmdExplain implements "stai explain [-file <file>] [-commit <sha>] [<file> [repo]]":
+// explain the content of a single file or a single historical commit.
+// Designed for SourceTree's $FILE and $SHA custom-action placeholders.
 func cmdExplain(args []string) {
 	fs := flag.NewFlagSet("explain", flag.ExitOnError)
 	fileFlag := fs.String("file", "", "file to explain (SourceTree $FILE)")
+	commitFlag := fs.String("commit", "", "historical commit SHA/ref to explain (SourceTree $SHA)")
 	repoFlag := fs.String("repo", "", "repository path (overrides positional repo)")
 	fs.Parse(args)
+
+	if *commitFlag != "" {
+		if *fileFlag != "" {
+			fatal(fmt.Errorf("cannot specify both -commit and -file"))
+			return
+		}
+		// SourceTree expands $SHA to space-separated tokens when multiple
+		// commits are selected, which show up as extra positional args.
+		if fs.NArg() > 0 {
+			fmt.Fprintln(os.Stderr, "stai: "+i18n.T("explain_one_commit_only"))
+			exitFunc(2)
+			return
+		}
+		rev := strings.TrimSpace(*commitFlag)
+		if strings.HasPrefix(rev, "-") {
+			fatal(fmt.Errorf("invalid -commit %q: must not start with '-'", rev))
+			return
+		}
+		repoDir, err := resolveRepoDir(*repoFlag)
+		fatal(err)
+
+		cfg := loadConfigForDir(repoDir)
+		logf("explain commit=%q repo=%q model=%s", rev, repoDir, cfg.Provider.Model)
+
+		showOut, err := git.ShowCommitDir(repoDir, rev, cfg.Global.IgnorePatterns)
+		fatal(err)
+		if !bytes.Contains(showOut, []byte("diff --git ")) && len(cfg.Global.IgnorePatterns) > 0 {
+			if raw, rerr := git.ShowCommitDir(repoDir, rev, nil); rerr == nil && len(bytes.TrimSpace(raw)) > 0 {
+				showOut = raw
+			}
+		}
+		if len(bytes.TrimSpace(showOut)) == 0 {
+			fmt.Fprintf(os.Stderr, "stai: "+i18n.T("rev_empty")+"\n", rev)
+			exitFunc(2)
+			return
+		}
+
+		ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+		defer cancel()
+		client := newAIClient(cfg)
+		streamed := attachTTYStream(client)
+		explanation, err := client.GenerateCommitExplanation(ctx, cfg.Commit, rev, showOut)
+		if *streamed && !strings.HasSuffix(explanation, "\n") {
+			fmt.Println()
+		}
+		fatal(err)
+
+		logf("explain commit=%q repo=%q done", rev, repoDir)
+		deliverClipboard(cfg, "explain", explanation, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_explain_commit"), rev) })
+		return
+	}
 
 	// -file wins (SourceTree action form); positional file is the CLI form.
 	// SourceTree expands $FILE to space-separated tokens when multiple files
@@ -246,6 +306,7 @@ func cmdExplain(args []string) {
 	if (*fileFlag != "" && fs.NArg() > 0) || (*fileFlag == "" && fs.NArg() > 2) {
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("explain_one_file_only"))
 		exitFunc(2)
+		return
 	}
 	filePath := *fileFlag
 	if filePath == "" && fs.NArg() > 0 {
@@ -254,6 +315,7 @@ func cmdExplain(args []string) {
 	if filePath == "" {
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("select_file_first"))
 		exitFunc(2)
+		return
 	}
 	rawRepo := *repoFlag
 	if rawRepo == "" && fs.NArg() > 1 {
@@ -390,4 +452,161 @@ func cmdChangelog(args []string) {
 
 	logf("changelog since=%q", since)
 	deliverClipboard(cfg, "changelog", notes, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_changelog"), since) })
+}
+
+// parseWhyTarget parses "<file>:<line>", "<file>:<start>,<end>", or
+// "<file>:<start>-<end>" using the last colon so Windows drive letters survive.
+func parseWhyTarget(raw string) (file string, start, end int, err error) {
+	idx := strings.LastIndex(raw, ":")
+	if idx <= 0 || idx == len(raw)-1 {
+		return "", 0, 0, fmt.Errorf("missing line range")
+	}
+	file = raw[:idx]
+	spec := strings.TrimSpace(raw[idx+1:])
+	if sep := strings.IndexAny(spec, ",-"); sep >= 0 {
+		s, err1 := strconv.Atoi(strings.TrimSpace(spec[:sep]))
+		e, err2 := strconv.Atoi(strings.TrimSpace(spec[sep+1:]))
+		if err1 != nil || err2 != nil || s <= 0 || e < s {
+			return "", 0, 0, fmt.Errorf("invalid line range")
+		}
+		return file, s, e, nil
+	}
+	n, err := strconv.Atoi(spec)
+	if err != nil || n <= 0 {
+		return "", 0, 0, fmt.Errorf("invalid line number")
+	}
+	return file, n, n, nil
+}
+
+// cmdWhy implements "stai why [-repo <path>] [-limit <n>] <file>:<start>[,<end>]":
+// code archaeology via git log -L.
+func cmdWhy(args []string) {
+	fs := flag.NewFlagSet("why", flag.ExitOnError)
+	repoFlag := fs.String("repo", "", "repository path")
+	limitFlag := fs.Int("limit", 10, "maximum number of commits to inspect")
+	fs.Parse(args)
+
+	if fs.NArg() != 1 {
+		fmt.Fprintln(os.Stderr, i18n.T("usage_why"))
+		exitFunc(2)
+		return
+	}
+	if *limitFlag <= 0 {
+		fatal(fmt.Errorf("-limit must be positive"))
+		return
+	}
+	rawTarget := fs.Arg(0)
+	fileArg, start, end, err := parseWhyTarget(rawTarget)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "stai: "+i18n.T("why_invalid_target")+"\n", rawTarget)
+		exitFunc(2)
+		return
+	}
+
+	var repoDir, absFile string
+	if *repoFlag != "" {
+		repoDir, err = resolveRepoDir(*repoFlag)
+		fatal(err)
+		if filepath.IsAbs(fileArg) {
+			absFile = fileArg
+		} else {
+			absFile = filepath.Join(repoDir, fileArg)
+		}
+	} else {
+		absFile, err = filepath.Abs(fileArg)
+		fatal(err)
+		repoDir, err = resolveRepoDir("")
+		fatal(err)
+	}
+	if root, rerr := git.RepoRootAt(repoDir); rerr == nil {
+		repoDir = root
+	} else if root, rerr := git.RepoRootAt(filepath.Dir(absFile)); rerr == nil {
+		repoDir = root
+	}
+
+	cfg := loadConfigForDir(repoDir)
+	if err := validateFileInRepo(absFile, repoDir); err != nil {
+		fatal(err)
+		return
+	}
+	realFile, err := filepathEvalSymlinks(absFile)
+	fatal(err)
+	realRepo, err := filepathEvalSymlinks(repoDir)
+	fatal(err)
+	relPath, err := filepath.Rel(realRepo, realFile)
+	fatal(err)
+	relSlash := filepath.ToSlash(relPath)
+
+	logf("why start target=%s:%d,%d repo=%q limit=%d model=%s", relSlash, start, end, repoDir, *limitFlag, cfg.Provider.Model)
+	history, err := git.LineHistoryDir(repoDir, relSlash, start, end, *limitFlag)
+	fatal(err)
+	if len(bytes.TrimSpace(history)) == 0 {
+		fmt.Fprintf(os.Stderr, i18n.T("why_empty")+"\n", rawTarget)
+		return
+	}
+
+	targetLabel := fmt.Sprintf("%s:%d", relSlash, start)
+	if end != start {
+		targetLabel = fmt.Sprintf("%s:%d,%d", relSlash, start, end)
+	}
+	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	defer cancel()
+	client := newAIClient(cfg)
+	streamed := attachTTYStream(client)
+	summary, err := client.GenerateWhyExplanation(ctx, cfg.Commit, targetLabel, history)
+	if *streamed && !strings.HasSuffix(summary, "\n") {
+		fmt.Println()
+	}
+	fatal(err)
+
+	logf("why done target=%s repo=%q", targetLabel, repoDir)
+	deliverClipboard(cfg, "why", summary, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_why"), targetLabel) })
+}
+
+// cmdSquashMsg implements "stai squash-msg [-base <ref>] [repo]": summarize
+// the branch's commit log and combined diff into one Conventional Commits message.
+func cmdSquashMsg(args []string) {
+	fs := flag.NewFlagSet("squash-msg", flag.ExitOnError)
+	baseFlag := fs.String("base", "", "base ref to compare against (overrides pre_push.base_ref)")
+	fs.Parse(args)
+
+	if fs.NArg() > 1 {
+		fmt.Fprintln(os.Stderr, i18n.T("usage_squash_msg"))
+		exitFunc(2)
+		return
+	}
+	repoDir, err := resolveRepoDir(fs.Arg(0))
+	actionFatal(config.Default().Notify.Title, err)
+
+	cfg := loadConfigForDir(repoDir)
+	baseRef := cfg.PrePush.BaseRef
+	if *baseFlag != "" {
+		baseRef = strings.TrimSpace(*baseFlag)
+	}
+	if strings.HasPrefix(baseRef, "-") {
+		actionFatal(cfg.Notify.Title, fmt.Errorf("invalid -base %q: must not start with '-'", baseRef))
+		return
+	}
+	logf("squash-msg start args=%q model=%s base_url=%s base=%s", args, cfg.Provider.Model, cfg.Provider.BaseURL, baseRef)
+
+	diff, err := diffOrFallback(cfg.Global.IgnorePatterns,
+		func() ([]byte, error) { return git.BranchDiffDirExclude(repoDir, baseRef, cfg.Global.IgnorePatterns) },
+		func() ([]byte, error) { return git.BranchDiffDir(repoDir, baseRef) },
+	)
+	actionFatal(cfg.Notify.Title, err)
+	if len(bytes.TrimSpace(diff)) == 0 {
+		actionNotifyErr(cfg.Notify.Title, fmt.Sprintf(i18n.T("ahead_none"), baseRef))
+		return
+	}
+
+	commitLog, err := git.BranchLogDir(repoDir, baseRef)
+	actionFatal(cfg.Notify.Title, err)
+
+	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	defer cancel()
+	msg, err := newAIClient(cfg).GenerateSquashMsg(ctx, cfg.Commit, baseRef, commitLog, diff)
+	actionFatal(cfg.Notify.Title, err)
+
+	logf("squash-msg repo=%s base=%s message=%q", repoDir, baseRef, msg)
+	deliverClipboard(cfg, "squash-msg", msg, true, false, func() { notify(cfg.Notify.Title, i18n.T("notify_squash_msg"), msg) })
 }
