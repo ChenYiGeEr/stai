@@ -671,3 +671,41 @@ func TestParseStringLegacyBackslashCompat(t *testing.T) {
 		t.Errorf("expected error for unescaped inner double quote")
 	}
 }
+
+func TestSecurityAndPRConfigParsingAndValidation(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	raw := `
+[pr]
+template_path = ".github/custom_pr.md"
+
+[security]
+redact_secrets = false
+allow_patterns = ["^ghp_dummy"]
+`
+	if err := os.WriteFile(p, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	if !cfg.Security.RedactSecrets {
+		t.Fatal("expected security.redact_secrets to default to true")
+	}
+	if err := loadFile(&cfg, p); err != nil {
+		t.Fatalf("loadFile: %v", err)
+	}
+	if cfg.PR.TemplatePath != ".github/custom_pr.md" {
+		t.Errorf("pr.template_path = %q", cfg.PR.TemplatePath)
+	}
+	if cfg.Security.RedactSecrets {
+		t.Errorf("security.redact_secrets = true, want false")
+	}
+	if len(cfg.Security.AllowPatterns) != 1 || cfg.Security.AllowPatterns[0] != "^ghp_dummy" {
+		t.Errorf("security.allow_patterns = %#v", cfg.Security.AllowPatterns)
+	}
+	if err := cfg.validate(); err != nil {
+		t.Fatalf("validate valid allow_patterns failed: %v", err)
+	}
+	cfg.Security.AllowPatterns = []string{"[bad"}
+	if err := cfg.validate(); err == nil {
+		t.Fatal("validate should reject invalid regex in security.allow_patterns")
+	}
+}

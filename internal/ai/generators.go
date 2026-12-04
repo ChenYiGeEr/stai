@@ -64,7 +64,15 @@ func (c *Client) GenerateCommit(ctx context.Context, cfg config.Commit, diff []b
 // commit subject and the body must contain "## " sections; non-conforming
 // replies are retried per cfg.Retries.
 func (c *Client) GeneratePR(ctx context.Context, cfg config.Commit, diff []byte) (title, body string, err error) {
+	return c.GeneratePRWithTemplate(ctx, cfg, diff, "")
+}
+
+// GeneratePRWithTemplate is GeneratePR that, when template is non-empty,
+// fills out the repository's PR template sections instead of the default
+// ## Summary / ## Main changes format.
+func (c *Client) GeneratePRWithTemplate(ctx context.Context, cfg config.Commit, diff []byte, template string) (title, body string, err error) {
 	en := c.isEnglish()
+	template = strings.TrimSpace(template)
 	diffBody := string(diff)
 	truncated := ""
 	if cfg.MaxDiffChars > 0 && len(diffBody) > cfg.MaxDiffChars {
@@ -75,17 +83,27 @@ func (c *Client) GeneratePR(ctx context.Context, cfg config.Commit, diff []byte)
 		truncated = "\n(Note: the diff was truncated for length.)"
 	}
 	files, changedLines := diffStats(diff)
+	var userContent string
+	if template != "" {
+		userContent = fmt.Sprintf("%s\n\n%s\n%s\n\n%s\n\n%s%s",
+			diffStatsLine(files, changedLines, en),
+			prTemplateHeader(en), template,
+			prUserLead(en), diffBody, truncated)
+	} else {
+		userContent = fmt.Sprintf("%s\n\n%s\n\n%s%s",
+			diffStatsLine(files, changedLines, en), prUserLead(en), diffBody, truncated)
+	}
 	messages := []chatMessage{
-		{Role: "system", Content: prSystemPrompt(cfg, en)},
-		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), prUserLead(en), diffBody, truncated)},
+		{Role: "system", Content: prSystemPromptWithTemplate(cfg, template, en)},
+		{Role: "user", Content: userContent},
 	}
 
+	requireH2 := template == "" || strings.Contains(template, "## ")
 	raw, err := c.chat(ctx, messages, nil)
 	if err != nil {
 		return "", "", err
 	}
-	title, body, reason := splitPRReplyLang(cleanMessage(raw), cfg, en)
+	title, body, reason := splitPRReplyLang(cleanMessage(raw), cfg, en, requireH2)
 
 	for attempt := 0; reason != "" && attempt < cfg.Retries; attempt++ {
 		messages = append(messages,
@@ -96,7 +114,7 @@ func (c *Client) GeneratePR(ctx context.Context, cfg config.Commit, diff []byte)
 		if err != nil {
 			return "", "", err
 		}
-		title, body, reason = splitPRReplyLang(cleanMessage(raw), cfg, en)
+		title, body, reason = splitPRReplyLang(cleanMessage(raw), cfg, en, requireH2)
 	}
 	if reason != "" {
 		return "", "", fmt.Errorf("%s: %s", i18n.T("err_pr_invalid"), reason)
@@ -107,13 +125,13 @@ func (c *Client) GeneratePR(ctx context.Context, cfg config.Commit, diff []byte)
 // splitPRReply cuts a model reply into its title line and description body
 // using the package-level language.
 func splitPRReply(msg string, cfg config.Commit) (title, body, reason string) {
-	return splitPRReplyLang(msg, cfg, langIsEnglish())
+	return splitPRReplyLang(msg, cfg, langIsEnglish(), true)
 }
 
 // splitPRReplyLang cuts a model reply into its title line and description body
 // per the F1 contract. It returns a short reason suitable for feeding back to
 // the model when the reply does not conform.
-func splitPRReplyLang(msg string, cfg config.Commit, en bool) (title, body, reason string) {
+func splitPRReplyLang(msg string, cfg config.Commit, en, requireH2 bool) (title, body, reason string) {
 	msg = strings.TrimSpace(msg)
 	nl := strings.Index(msg, "\n")
 	if nl < 0 {
@@ -138,7 +156,7 @@ func splitPRReplyLang(msg string, cfg config.Commit, en bool) (title, body, reas
 	if !en && !containsCJK(title) {
 		return "", "", "标题不是中文"
 	}
-	if !strings.Contains(body, "## ") {
+	if requireH2 && !strings.Contains(body, "## ") {
 		return "", "", prPartReason("sections", en)
 	}
 	return title, body, ""

@@ -187,6 +187,16 @@ model = %q
 # strict = true 时,push 前发现高危问题会阻断
 # strict = false
 
+[pr]
+# 自定义 PR 模板路径(相对仓库根);留空则自动查找 .github/pull_request_template.md 等常见位置
+# template_path = ""
+
+[security]
+# 发往 LLM 前自动扫描并脱敏硬编码密钥/私钥,并在 review 中报 HIGH
+# redact_secrets = true
+# 放行的测试/占位密钥正则列表
+# allow_patterns = []
+
 [hook]
 # prepare-commit-msg 钩子超时(秒)
 # timeout_seconds = 120
@@ -310,6 +320,16 @@ model = %q
 # base_ref = "origin/main"
 # When strict = true, push is blocked on high-severity findings
 # strict = false
+
+[pr]
+# Explicit PR template path (relative to repo root); empty = auto-discover standard repo templates
+# template_path = ""
+
+[security]
+# Scan and redact hardcoded secrets/private keys before sending text to LLM, and report HIGH in review
+# redact_secrets = true
+# Regex patterns for allowed test/placeholder secrets
+# allow_patterns = []
 
 [hook]
 # prepare-commit-msg hook timeout (seconds)

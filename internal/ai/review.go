@@ -12,6 +12,7 @@ import (
 
 	"github.com/ChenYiGeEr/stai/internal/config"
 	"github.com/ChenYiGeEr/stai/internal/i18n"
+	"github.com/ChenYiGeEr/stai/internal/redact"
 )
 
 // Finding is one issue the model found in the staged diff.
@@ -76,7 +77,43 @@ type ReviewParams struct {
 // small models miss issues in diffs that dilute their attention, but catch
 // them when shown one file at a time. Findings from all groups are merged
 // and sorted high → low.
+func secretHitsToFindings(hits []redact.Hit, en bool) []Finding {
+	if len(hits) == 0 {
+		return nil
+	}
+	out := make([]Finding, 0, len(hits))
+	for _, h := range hits {
+		loc := h.File
+		if h.Line > 0 {
+			loc = fmt.Sprintf("%s:%d", h.File, h.Line)
+		}
+		msg := fmt.Sprintf("检测到疑似硬编码密钥 (%s)，请移除并改用环境变量或密钥管理（发往模型前已本地脱敏）", h.Rule)
+		fix := "移除硬编码凭据，改为通过环境变量或安全密钥存储读取，并轮换已暴露的密钥"
+		if en {
+			msg = fmt.Sprintf("possible hardcoded secret detected (%s); remove it and load from environment or secret manager (redacted locally before LLM call)", h.Rule)
+			fix = "Remove the hardcoded credential, read it from environment or secret storage, and rotate the exposed key"
+		}
+		out = append(out, Finding{
+			Severity:     "high",
+			Location:     loc,
+			Message:      msg,
+			SuggestedFix: fix,
+		})
+	}
+	return out
+}
+
 func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding, error) {
+	var secretFindings []Finding
+	if c.RedactSecrets {
+		redactedDiff, hits := redact.RedactAndScanDiff(p.Diff, redact.Options{AllowPatterns: c.RedactAllowPatterns})
+		p.Diff = redactedDiff
+		secretFindings = secretHitsToFindings(hits, c.isEnglish())
+		if len(secretFindings) > 0 && p.Logf != nil {
+			p.Logf("review local secret scan flagged %d high-severity hit(s)", len(secretFindings))
+		}
+	}
+
 	baseSeed := c.reviewBaseSeed(p)
 	var ranges map[string][][2]int
 	if p.ValidateLocations {
@@ -99,7 +136,17 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 					p.Logf("review cache hit: stale session cleanup failed: %v", err)
 				}
 			}
-			return c.filterValidLocations(p, cached, ranges), nil
+			filteredCached := c.filterValidLocations(p, cached, ranges)
+			combined := make([]Finding, 0, len(secretFindings)+len(filteredCached))
+			combined = append(combined, secretFindings...)
+			combined = append(combined, filteredCached...)
+			if len(combined) > 0 {
+				sortFindings(combined)
+				if p.ValidateLocations {
+					combined = dedupFindingsByLocation(combined)
+				}
+			}
+			return combined, nil
 		}
 	}
 
@@ -198,17 +245,26 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 			record(i+1, findings)
 		}
 	}
-	all = c.filterValidLocations(p, all, ranges)
-	if len(all) > 0 {
-		sortFindings(all)
+	modelFindings := c.filterValidLocations(p, all, ranges)
+	if len(modelFindings) > 0 {
+		sortFindings(modelFindings)
 		if p.ValidateLocations {
-			all = dedupFindingsByLocation(all)
+			modelFindings = dedupFindingsByLocation(modelFindings)
+		}
+	}
+	combined := make([]Finding, 0, len(secretFindings)+len(modelFindings))
+	combined = append(combined, secretFindings...)
+	combined = append(combined, modelFindings...)
+	if len(combined) > 0 {
+		sortFindings(combined)
+		if p.ValidateLocations {
+			combined = dedupFindingsByLocation(combined)
 		}
 	}
 	if p.Logf != nil {
 		u := c.Usage()
 		p.Logf("review summary groups=%d findings=%d requests=%d tokens=%d (prompt=%d completion=%d) elapsed=%s err=%v",
-			len(groups), len(all), u.Requests, u.TotalTokens, u.PromptTokens, u.CompletionTokens, time.Since(runStarted).Round(time.Millisecond), err)
+			len(groups), len(combined), u.Requests, u.TotalTokens, u.PromptTokens, u.CompletionTokens, time.Since(runStarted).Round(time.Millisecond), err)
 	}
 	if err != nil {
 		sessionMu.Lock()
@@ -222,7 +278,7 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 		if serr == nil && p.SessionPath != "" && key != "" && nDone > 0 {
 			err = fmt.Errorf("%w\n%s", err, fmt.Sprintf(i18n.T("review_resume_hint"), ShortSessionID(key)))
 		}
-		return all, err
+		return combined, err
 	}
 
 	// A successful run closes out any session left over from a failed run
@@ -234,11 +290,11 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 	}
 
 	if p.Cache && p.CachePath != "" && !p.NoCache {
-		if err := c.saveCachedReview(p, key, all); err != nil && p.Logf != nil {
+		if err := c.saveCachedReview(p, key, modelFindings); err != nil && p.Logf != nil {
 			p.Logf("review cache save failed: %v", err)
 		}
 	}
-	return all, nil
+	return combined, nil
 }
 
 // reviewBaseSeed returns a deterministic base seed for the whole review run.

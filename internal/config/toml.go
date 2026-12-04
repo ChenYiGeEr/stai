@@ -221,6 +221,12 @@ func set(cfg *Config, section, key, raw string) error {
 		err = setString(raw, &cfg.PrePush.BaseRef)
 	case "pre_push.strict":
 		err = setBool(raw, &cfg.PrePush.Strict)
+	case "pr.template_path":
+		err = setString(raw, &cfg.PR.TemplatePath)
+	case "security.redact_secrets":
+		err = setBool(raw, &cfg.Security.RedactSecrets)
+	case "security.allow_patterns":
+		err = setStrings(raw, &cfg.Security.AllowPatterns)
 	case "hook.timeout_seconds":
 		err = setInt(raw, &cfg.Hook.TimeoutSec)
 	case "notify.title":

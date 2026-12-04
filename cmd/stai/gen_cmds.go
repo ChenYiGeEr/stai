@@ -146,9 +146,15 @@ func cmdPR(args []string) {
 		return
 	}
 
+	tplPath, tplBody, err := git.FindPRTemplate(repoDir, cfg.PR.TemplatePath)
+	fatal(err)
+	if tplPath != "" {
+		logf("pr template=%s bytes=%d", tplPath, len(tplBody))
+	}
+
 	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
 	defer cancel()
-	title, desc, err := newAIClient(cfg).GeneratePR(ctx, cfg.Commit, diff)
+	title, desc, err := newAIClient(cfg).GeneratePRWithTemplate(ctx, cfg.Commit, diff, tplBody)
 	fatal(err)
 
 	// F1 delivery: the clipboard holds the combined block (title line, blank

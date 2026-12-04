@@ -345,6 +345,24 @@ func prUserLead(en bool) string {
 }
 
 func prSystemPrompt(cfg config.Commit, en bool) string {
+	return prSystemPromptWithTemplate(cfg, "", en)
+}
+
+func prSystemPromptWithTemplate(cfg config.Commit, template string, en bool) string {
+	if strings.TrimSpace(template) != "" {
+		if en {
+			return fmt.Sprintf(`You are an experienced technical reviewer writing the PR title and description for a branch diff in a SINGLE reply, following the repository's PR template. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns, code identifiers, and original template headings).
+2. The reply has exactly two parts: the title on the first line (a single line), then a blank line, then the completed markdown PR template. No explanations, no code fence wrapping the whole output, no preamble or trailing remarks.
+3. The title follows Conventional Commits style: type(scope): summary. type must be one of %s; keep the summary short and imperative, describing the overall purpose of the branch. For a tiny branch you may omit the scope; when no type fits better, always use chore.
+4. Preserve the repository PR template's headings and structure; fill each section concisely based strictly on the diff, replacing placeholders and checking applicable checkboxes (leave unverified checkboxes unchecked).`, strings.Join(cfg.Types, "/"))
+		}
+		return fmt.Sprintf(`你是经验丰富的技术 reviewer,为分支 diff 撰写 PR 标题与描述,一次性输出,并严格套用仓库自带的 PR 模板。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词、代码标识符与原模板标题外,每个字都必须是中文)。
+2. 输出共两部分:第一行是 PR 标题(单行),空一行后是按模板填好的 markdown 正文。不要解释、不要代码围栏包裹整段输出、不要任何前言或后缀。
+3. 标题遵循 Conventional Commits 风格:type(scope): 概要。type 只能取 %s;概要简短,用祈使句描述本次分支的整体目的。分支改动很小时可以省略 scope;没有更合适 type 时一律用 chore。
+4. 保留仓库 PR 模板的原有小节标题与结构,严格依据 diff 简洁填写每一节,替换占位说明并勾选 diff 中已确认的复选框(未验证项保持未勾选)。`, strings.Join(cfg.Types, "/"))
+	}
 	if en {
 		return fmt.Sprintf(`You are an experienced technical reviewer writing the PR title and description for a branch diff in a SINGLE reply. Obey these rules strictly:
 1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
@@ -363,6 +381,13 @@ func prSystemPrompt(cfg config.Commit, en bool) string {
    ## 摘要(2-4 句话说明背景、动机和影响)
    ## 主要改动(按文件或主题列 bullet,每条简短具体,以 "- " 开头)
 5. 如果改动很小,摘要可以只有 1 句话,但结构保持不变。`, strings.Join(cfg.Types, "/"))
+}
+
+func prTemplateHeader(en bool) string {
+	if en {
+		return "Repository PR template (preserve its section headings):"
+	}
+	return "仓库 PR 模板(请保留其小节结构并按改动内容填写):"
 }
 
 func prTitleUserLead(en bool) string {

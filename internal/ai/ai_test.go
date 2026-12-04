@@ -1969,3 +1969,79 @@ func TestGenerateReviewInjectsFileManifestAndTracksUsage(t *testing.T) {
 		t.Errorf("Usage() = %+v, want {Prompt:200 Completion:50 Total:250 Requests:2}", u)
 	}
 }
+
+func TestClientRedactsSecretsAndReviewFlagsAddedSecrets(t *testing.T) {
+	setLang(t, "en")
+	secret := "ghp_" + strings.Repeat("K8m3", 9)
+
+	var seenPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		seenPrompt = req.Messages[len(req.Messages)-1].Content
+		json.NewEncoder(w).Encode(reply("[]"))
+	}))
+	defer srv.Close()
+
+	diff := []byte("diff --git a/auth.go b/auth.go\n--- a/auth.go\n+++ b/auth.go\n@@ -1,1 +1,2 @@\n package auth\n+const tok = \"" + secret + "\"\n")
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	findings, err := c.GenerateReview(context.Background(), ReviewParams{
+		Diff:              diff,
+		ValidateLocations: true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateReview: %v", err)
+	}
+	if strings.Contains(seenPrompt, secret) {
+		t.Fatalf("raw secret leaked in prompt to provider:\n%s", seenPrompt)
+	}
+	if !strings.Contains(seenPrompt, "<REDACTED:GITHUB_TOKEN>") {
+		t.Errorf("expected redacted placeholder in prompt:\n%s", seenPrompt)
+	}
+	if len(findings) != 1 || findings[0].Severity != "high" || findings[0].Location != "auth.go:2" {
+		t.Fatalf("expected deterministic high finding at auth.go:2, got %+v", findings)
+	}
+
+	// Allow pattern exempts the token from both redaction and HIGH finding.
+	c.RedactAllowPatterns = []string{`^ghp_K8m3`}
+	findings2, err := c.GenerateReview(context.Background(), ReviewParams{
+		Diff:              diff,
+		ValidateLocations: true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateReview with allow pattern: %v", err)
+	}
+	if len(findings2) != 0 {
+		t.Fatalf("expected 0 findings with allow pattern, got %+v", findings2)
+	}
+}
+
+func TestGeneratePRWithTemplate(t *testing.T) {
+	setLang(t, "en")
+	var gotPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		gotPrompt = req.Messages[0].Content + "\n" + req.Messages[1].Content
+		json.NewEncoder(w).Encode(reply("feat(pr): fill custom template\n\n### Motivation\nSupport repo templates.\n\n### Checklist\n- [x] Unit tests added"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	tpl := "### Motivation\n<!-- why -->\n\n### Checklist\n- [ ] Unit tests added"
+	title, body, err := c.GeneratePRWithTemplate(context.Background(), testCommit(),
+		[]byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+// x\n"), tpl)
+	if err != nil {
+		t.Fatalf("GeneratePRWithTemplate: %v", err)
+	}
+	if title != "feat(pr): fill custom template" {
+		t.Errorf("title = %q", title)
+	}
+	if !strings.Contains(body, "### Motivation") || !strings.Contains(body, "### Checklist") {
+		t.Errorf("body missing template sections:\n%s", body)
+	}
+	if !strings.Contains(gotPrompt, "### Motivation") {
+		t.Errorf("prompt did not include repository PR template:\n%s", gotPrompt)
+	}
+}

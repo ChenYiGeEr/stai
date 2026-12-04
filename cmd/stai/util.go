@@ -116,6 +116,8 @@ func newAIClient(cfg config.Config) *ai.Client {
 	client.Temperature = cfg.Provider.Temperature
 	client.Logf = logf
 	client.Lang = lang
+	client.RedactSecrets = cfg.Security.RedactSecrets
+	client.RedactAllowPatterns = cfg.Security.AllowPatterns
 	return client
 }
 
@@ -129,6 +131,8 @@ func newReviewAIClient(cfg config.Config) *ai.Client {
 	client.Temperature = temperature
 	client.Logf = logf
 	client.Lang = lang
+	client.RedactSecrets = cfg.Security.RedactSecrets
+	client.RedactAllowPatterns = cfg.Security.AllowPatterns
 	return client
 }
 

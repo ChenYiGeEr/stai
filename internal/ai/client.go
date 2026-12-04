@@ -19,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/ChenYiGeEr/stai/internal/redact"
 )
 
 // lang is the default output language for prompts, validation and user-facing
@@ -56,22 +58,24 @@ type TokenUsage struct {
 }
 
 type Client struct {
-	baseURL          string
-	apiKey           string
-	model            string
-	http             *http.Client
-	sessionID        string                           // one per run, so providers can group a conversation
-	Lang             string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
-	Temperature      float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
-	Logf             func(format string, args ...any) // optional debug log; nil means silent
-	OnStreamDelta    func(delta string)               // optional streaming callback for single-shot long-form generators
-	seedWarnOnce     sync.Once                        // warns once per run if the provider ignores seed
-	httpMaxRetries   int                              // transient HTTP retries (default defaultHTTPMaxRetries)
-	retryBaseDelay   time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
-	promptTokens     atomic.Int64
-	completionTokens atomic.Int64
-	totalTokens      atomic.Int64
-	requestCount     atomic.Int64
+	baseURL             string
+	apiKey              string
+	model               string
+	http                *http.Client
+	sessionID           string                           // one per run, so providers can group a conversation
+	Lang                string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
+	Temperature         float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
+	Logf                func(format string, args ...any) // optional debug log; nil means silent
+	OnStreamDelta       func(delta string)               // optional streaming callback for single-shot long-form generators
+	RedactSecrets       bool                             // redact detected credentials before sending prompts to the provider
+	RedactAllowPatterns []string                         // regex patterns for allowed test/placeholder secrets
+	seedWarnOnce        sync.Once                        // warns once per run if the provider ignores seed
+	httpMaxRetries      int                              // transient HTTP retries (default defaultHTTPMaxRetries)
+	retryBaseDelay      time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
+	promptTokens        atomic.Int64
+	completionTokens    atomic.Int64
+	totalTokens         atomic.Int64
+	requestCount        atomic.Int64
 }
 
 // Usage returns the cumulative token usage observed by this client.
@@ -116,6 +120,7 @@ func NewClient(baseURL, apiKey, model string, timeout time.Duration) *Client {
 		model:          model,
 		http:           &http.Client{Timeout: timeout},
 		sessionID:      hex.EncodeToString(buf),
+		RedactSecrets:  true,
 		httpMaxRetries: defaultHTTPMaxRetries,
 		retryBaseDelay: defaultRetryBaseDelay,
 	}
@@ -171,7 +176,29 @@ func (c *Client) Chat(ctx context.Context, system, user string) (string, error) 
 	}, nil)
 }
 
+func (c *Client) sanitizeMessages(messages []chatMessage) []chatMessage {
+	if !c.RedactSecrets {
+		return messages
+	}
+	opts := redact.Options{AllowPatterns: c.RedactAllowPatterns}
+	out := make([]chatMessage, len(messages))
+	total := 0
+	for i, m := range messages {
+		if m.Role == "user" {
+			red, n := redact.RedactText(m.Content, opts)
+			m.Content = red
+			total += n
+		}
+		out[i] = m
+	}
+	if total > 0 && c.Logf != nil {
+		c.Logf("ai redacted %d secret(s) before sending request", total)
+	}
+	return out
+}
+
 func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) (string, error) {
+	messages = c.sanitizeMessages(messages)
 	body, err := json.Marshal(chatRequest{
 		Model:       c.model,
 		Messages:    messages,
@@ -348,6 +375,7 @@ func (c *Client) chatText(ctx context.Context, messages []chatMessage) (string, 
 // first token (TTFT) in milliseconds. Transient HTTP errors before the stream
 // starts are retried with exponential backoff.
 func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *int64, onDelta func(string)) (string, int64, error) {
+	messages = c.sanitizeMessages(messages)
 	body, err := json.Marshal(chatRequest{
 		Model:       c.model,
 		Messages:    messages,

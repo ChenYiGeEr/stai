@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/ChenYiGeEr/stai/internal/git"
+	"github.com/ChenYiGeEr/stai/internal/redact"
 )
 
 // Global holds process-wide settings. Lang drives both the CLI text and the
@@ -228,12 +229,23 @@ type Log struct {
 	Path string // diagnostic log file; "~/" is expanded
 }
 
+type Security struct {
+	RedactSecrets bool     // redact secrets before sending text to LLM and flag added secrets in review
+	AllowPatterns []string // regex patterns for allowed test/placeholder secrets
+}
+
+type PR struct {
+	TemplatePath string // optional explicit PR template path; empty = auto-discover standard repo templates
+}
+
 type Config struct {
 	Global     Global
 	Provider   Provider
 	Commit     Commit
 	Review     Review
 	PrePush    PrePush
+	PR         PR
+	Security   Security
 	Hook       Hook
 	Notify     Notify
 	SourceTree SourceTree
@@ -279,6 +291,9 @@ func Default() Config {
 		PrePush: PrePush{
 			BaseRef: "origin/main",
 			Strict:  false,
+		},
+		Security: Security{
+			RedactSecrets: true,
 		},
 		Hook: Hook{TimeoutSec: 120},
 		Notify: Notify{
@@ -395,6 +410,9 @@ func (cfg Config) validate() error {
 			}
 		}
 	}
+	if err := redact.ValidatePatterns(cfg.Security.AllowPatterns); err != nil {
+		return fmt.Errorf("security.allow_patterns: %w", err)
+	}
 	return nil
 }
 
@@ -434,5 +452,8 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("STAI_REVIEW_BUNDLE"); v != "" {
 		cfg.Review.Bundle = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("STAI_REDACT_SECRETS"); v != "" {
+		cfg.Security.RedactSecrets = v == "1" || strings.EqualFold(v, "true")
 	}
 }
