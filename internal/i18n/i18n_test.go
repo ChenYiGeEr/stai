@@ -1,6 +1,9 @@
 package i18n
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
 
 func TestNormalizeAcceptsOnlySupported(t *testing.T) {
 	for _, l := range []string{"zh-CN", "en"} {
@@ -60,4 +63,27 @@ func TestKeyParity(t *testing.T) {
 			t.Errorf("zh-CN is missing key %q", k)
 		}
 	}
+}
+
+func TestConcurrentSetLangAndT(t *testing.T) {
+	prev := Current()
+	t.Cleanup(func() { SetLang(prev) })
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for j := 0; j < 50; j++ {
+				if (id+j)%2 == 0 {
+					SetLang("en")
+				} else {
+					SetLang("zh-CN")
+				}
+				_ = Current()
+				_ = T("staged_empty")
+			}
+		}(i)
+	}
+	wg.Wait()
 }

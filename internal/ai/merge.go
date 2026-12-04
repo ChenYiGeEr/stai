@@ -13,7 +13,8 @@ import (
 // or an unusable reply is returned as an error so the caller can keep
 // ours/theirs/editor available and avoid writing a model guess.
 func (c *Client) SuggestMergeHunk(ctx context.Context, base, ours, theirs string) (explanation, choice, resolution string, err error) {
-	raw, err := c.Chat(ctx, mergeSystemPrompt(), mergeUserPrompt(base, ours, theirs))
+	en := c.isEnglish()
+	raw, err := c.Chat(ctx, mergeSystemPrompt(en), mergeUserPrompt(base, ours, theirs, en))
 	if err != nil {
 		return "", "", "", err
 	}
@@ -106,8 +107,8 @@ func stripFence(s string) string {
 
 const mergeSideLimit = 20000
 
-func mergeSystemPrompt() string {
-	if langIsEnglish() {
+func mergeSystemPrompt(en bool) string {
+	if en {
 		return `You resolve a single git merge-conflict hunk. Obey these rules:
 1. The EXPLANATION must be English.
 2. Output exactly this schema and nothing else. Do not wrap it in a code fence:
@@ -129,9 +130,9 @@ RESOLUTION:
 4. RESOLUTION 使用换行,且不得包含冲突标记 (<<<<<<<, |||||||, =======, >>>>>>>)。`
 }
 
-func mergeUserPrompt(base, ours, theirs string) string {
+func mergeUserPrompt(base, ours, theirs string, en bool) string {
 	lead := "请处理下面这一个冲突块。"
-	if langIsEnglish() {
+	if en {
 		lead = "Resolve this conflict hunk."
 	}
 	var b strings.Builder

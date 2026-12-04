@@ -8,6 +8,10 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/ChenYiGeEr/stai/internal/ai"
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
 // exitFunc is os.Exit in production. Tests replace it to observe the code.
@@ -83,6 +87,49 @@ func filepathEvalSymlinks(p string) (string, error) {
 // for embedding stai commands in a larger cancellable flow.
 func commandContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(parent, timeout)
+}
+
+// resolveRepoDir resolves raw (or the current working directory when empty)
+// to an absolute path early so downstream git and containment checks stay
+// unambiguous.
+func resolveRepoDir(raw string) (string, error) {
+	if raw == "" {
+		var err error
+		raw, err = os.Getwd()
+		if err != nil {
+			return "", err
+		}
+	}
+	abs, err := filepath.Abs(raw)
+	if err != nil {
+		return "", fmt.Errorf("resolve repo dir: %w", err)
+	}
+	return abs, nil
+}
+
+// newAIClient builds an AI client wired with cfg.Provider, the diagnostic
+// logger, and an explicit normalized output language.
+func newAIClient(cfg config.Config) *ai.Client {
+	lang, _ := i18n.Normalize(cfg.Global.Lang)
+	client := ai.NewClient(cfg.Provider.BaseURL, cfg.Provider.APIKey, cfg.Provider.Model,
+		time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	client.Temperature = cfg.Provider.Temperature
+	client.Logf = logf
+	client.Lang = lang
+	return client
+}
+
+// newReviewAIClient builds an AI client for review commands, applying any
+// [review] provider overrides on top of [provider].
+func newReviewAIClient(cfg config.Config) *ai.Client {
+	baseURL, apiKey, model, temperature := reviewProvider(cfg)
+	lang, _ := i18n.Normalize(cfg.Global.Lang)
+	client := ai.NewClient(baseURL, apiKey, model,
+		time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	client.Temperature = temperature
+	client.Logf = logf
+	client.Lang = lang
+	return client
 }
 
 // validateFileInRepo ensures filePath is inside repoDir, preventing a custom

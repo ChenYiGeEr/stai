@@ -8,7 +8,6 @@ import (
 	"flag"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -208,13 +207,26 @@ func callTool(cfg config.Config, ctx context.Context, req mcpRequest) mcpRespons
 		}
 	}
 
+	repoDir, err := resolveRepoDir(args.RepoDir)
+	if err != nil {
+		return toolErrResp(req, err.Error())
+	}
+
+	effectiveCfg := cfg
+	if loaded, lerr := config.LoadForDir(repoDir); lerr == nil {
+		effectiveCfg = loaded
+		setLangFromConfig(effectiveCfg)
+	} else {
+		logf("mcp: config load for %s failed (using startup config): %v", repoDir, lerr)
+	}
+
 	diff := []byte(args.Diff)
 	if len(bytes.TrimSpace(diff)) == 0 {
 		var err error
 		if args.RepoDir != "" {
-			diff, err = git.StagedDiffDir(args.RepoDir)
+			diff, err = git.StagedDiffDirExclude(repoDir, effectiveCfg.Global.IgnorePatterns)
 		} else {
-			diff, err = git.StagedDiff()
+			diff, err = git.StagedDiffDirExclude("", effectiveCfg.Global.IgnorePatterns)
 		}
 		if err != nil {
 			return toolErrResp(req, err.Error())
@@ -224,22 +236,7 @@ func callTool(cfg config.Config, ctx context.Context, req mcpRequest) mcpRespons
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
 
-	repoDir := args.RepoDir
-	if repoDir == "" {
-		var err error
-		repoDir, err = os.Getwd()
-		if err != nil {
-			return toolErrResp(req, err.Error())
-		}
-	} else {
-		var err error
-		repoDir, err = filepath.Abs(repoDir)
-		if err != nil {
-			return toolErrResp(req, err.Error())
-		}
-	}
-
-	findings, err := generateReview(ctx, cfg, repoDir, diff, false, false, "")
+	findings, err := generateReview(ctx, effectiveCfg, repoDir, diff, false, false, "")
 	out := buildReviewJSONOutput(findings, err)
 	b, jerr := json.MarshalIndent(out, "", "  ")
 	if jerr != nil {

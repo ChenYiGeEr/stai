@@ -170,42 +170,6 @@ func createSecretKey(path string) (string, []byte, error) {
 	return keyIDStr, key, nil
 }
 
-// getSecretForKeyID retrieves a specific secret key by ID (for verifying old entries).
-func getSecretForKeyID(repoRoot, keyID string) ([]byte, error) {
-	path, err := secretKeyPath(repoRoot)
-	if err != nil {
-		return nil, err
-	}
-	if path == "" {
-		return nil, nil
-	}
-
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-
-	rd := bufio.NewReader(f)
-	for {
-		line, truncated, err := readBoundedLine(rd, reviewCacheMaxSize)
-		if len(line) > 0 && !truncated {
-			line = bytes.TrimRight(line, "\r\n")
-			var e secretKeyEntry
-			if json.Unmarshal(line, &e) == nil && e.KeyID == keyID {
-				return e.Key, nil
-			}
-		}
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return nil, err
-		}
-	}
-	return nil, fmt.Errorf("secret key %s not found", keyID)
-}
-
 // repoSecret returns the current HMAC secret for the repo.
 // Loads or creates a persistent random key instead of deriving from path.
 func repoSecret(repoRoot string) ([]byte, error) {
@@ -238,29 +202,87 @@ func computeMAC(secret []byte, e *reviewCacheEntry) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-// verifyMAC verifies the HMAC of a cache entry.
-// Uses the KeyID to find the correct secret key for verification.
-func verifyMAC(repoRoot string, e *reviewCacheEntry) bool {
+// secretKeyring holds all HMAC keys loaded from a repo's secret file in memory
+// so LoadReviewCache / LoadReviewSessions verify every entry in O(1) without
+// spawning git or re-reading the secret file per entry.
+type secretKeyring struct {
+	byID   map[string][]byte
+	latest []byte
+}
+
+// loadSecretKeyring reads the repo's secret key file once into memory.
+// A missing secret file or empty repoRoot yields an empty keyring (not an
+// error); entries with MACs will simply fail verification.
+func loadSecretKeyring(repoRoot string) (*secretKeyring, error) {
+	kr := &secretKeyring{byID: make(map[string][]byte)}
+	path, err := secretKeyPath(repoRoot)
+	if err != nil || path == "" {
+		return kr, err
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return kr, nil
+		}
+		return kr, err
+	}
+	defer f.Close()
+
+	rd := bufio.NewReader(f)
+	for {
+		line, truncated, rerr := readBoundedLine(rd, reviewCacheMaxSize)
+		if len(line) > 0 && !truncated {
+			line = bytes.TrimRight(line, "\r\n")
+			var e secretKeyEntry
+			if json.Unmarshal(line, &e) == nil && e.KeyID != "" {
+				kr.byID[e.KeyID] = e.Key
+				kr.latest = e.Key
+			}
+		}
+		if rerr != nil {
+			if rerr == io.EOF {
+				break
+			}
+			return kr, rerr
+		}
+	}
+	return kr, nil
+}
+
+func (kr *secretKeyring) keyFor(keyID string) []byte {
+	if kr == nil {
+		return nil
+	}
+	if keyID == "" {
+		return kr.latest
+	}
+	return kr.byID[keyID]
+}
+
+// verifyMACWithKeyring verifies the HMAC of a cache entry using a preloaded
+// keyring (zero subprocesses, zero disk reads per entry).
+func verifyMACWithKeyring(kr *secretKeyring, e *reviewCacheEntry) bool {
 	if e.MAC == "" {
 		return false // entries without MAC are rejected
 	}
-	// Get the secret key for this entry's KeyID
-	keyID := e.KeyID
-	if keyID == "" {
-		// Legacy entry without KeyID - try current secret
-		secret, err := repoSecret(repoRoot)
-		if err != nil {
-			return false
-		}
-		expected := computeMAC(secret, e)
-		return hmac.Equal([]byte(expected), []byte(e.MAC))
-	}
-	secret, err := getSecretForKeyID(repoRoot, keyID)
-	if err != nil {
+	secret := kr.keyFor(e.KeyID)
+	if len(secret) == 0 {
 		return false
 	}
 	expected := computeMAC(secret, e)
 	return hmac.Equal([]byte(expected), []byte(e.MAC))
+}
+
+// verifyMAC verifies the HMAC of a single cache entry.
+func verifyMAC(repoRoot string, e *reviewCacheEntry) bool {
+	if e.MAC == "" {
+		return false // entries without MAC are rejected
+	}
+	kr, err := loadSecretKeyring(repoRoot)
+	if err != nil {
+		return false
+	}
+	return verifyMACWithKeyring(kr, e)
 }
 
 // MakeReviewCacheKey builds a deterministic cache key from all inputs that
@@ -372,6 +394,11 @@ func LoadReviewCache(path string, repoRoot string) ([]reviewCacheEntry, error) {
 	}
 	defer f.Close()
 
+	kr, err := loadSecretKeyring(repoRoot)
+	if err != nil {
+		return nil, nil
+	}
+
 	var entries []reviewCacheEntry
 	rd := bufio.NewReader(f)
 	for {
@@ -380,7 +407,7 @@ func LoadReviewCache(path string, repoRoot string) ([]reviewCacheEntry, error) {
 			line = bytes.TrimRight(line, "\r\n")
 			var e reviewCacheEntry
 			if json.Unmarshal(line, &e) == nil && e.Key != "" {
-				if verifyMAC(repoRoot, &e) {
+				if verifyMACWithKeyring(kr, &e) {
 					entries = append(entries, e)
 				}
 			}

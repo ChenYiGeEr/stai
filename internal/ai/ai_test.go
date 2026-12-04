@@ -27,7 +27,7 @@ func testCommit() config.Commit {
 // test (or subtest), restoring the previous language on cleanup.
 func setLang(t *testing.T, l string) {
 	t.Helper()
-	prev := lang
+	prev := currentLang()
 	SetLang(l)
 	t.Cleanup(func() { SetLang(prev) })
 }
@@ -1473,4 +1473,234 @@ func abs(n int) int {
 		return -n
 	}
 	return n
+}
+
+func TestChatRetriesOnTransientStatus(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		switch n {
+		case 1:
+			w.Header().Set("Retry-After", "0")
+			http.Error(w, "rate limited", http.StatusTooManyRequests)
+		case 2:
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		default:
+			json.NewEncoder(w).Encode(reply("ok"))
+		}
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	c.retryBaseDelay = time.Millisecond
+	got, err := c.Chat(context.Background(), "sys", "user")
+	if err != nil {
+		t.Fatalf("expected retry to succeed, got %v", err)
+	}
+	if got != "ok" {
+		t.Errorf("got %q, want ok", got)
+	}
+	if calls.Load() != 3 {
+		t.Errorf("calls = %d, want 3", calls.Load())
+	}
+}
+
+func TestChatDoesNotRetryOnClientError(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.Error(w, "bad request", http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	c.retryBaseDelay = time.Millisecond
+	if _, err := c.Chat(context.Background(), "sys", "user"); err == nil {
+		t.Fatal("expected error for 400")
+	}
+	if calls.Load() != 1 {
+		t.Errorf("calls = %d, want 1 (must not retry 400)", calls.Load())
+	}
+}
+
+func TestChatRetryHonorsContextCancel(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "10")
+		http.Error(w, "rate limited", http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := c.Chat(ctx, "sys", "user")
+	if err == nil {
+		t.Fatal("expected error on cancelled retry")
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("retry did not abort on context cancel (elapsed=%s)", elapsed)
+	}
+}
+
+func TestGenerateReviewParallelSessionNoLostUpdate(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	sessionPath, err := ReviewSessionPath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Resolve relative .git path against dir.
+	if !filepath.IsAbs(sessionPath) {
+		sessionPath = filepath.Join(dir, sessionPath)
+	}
+
+	var diffBuf bytes.Buffer
+	for i := 1; i <= 6; i++ {
+		fmt.Fprintf(&diffBuf, "diff --git a/f%d.go b/f%d.go\n--- a/f%d.go\n+++ b/f%d.go\n@@ -1,1 +1,2 @@\n package p\n+// change %d\n", i, i, i, i, i)
+	}
+
+	// Groups 1..5 succeed quickly and concurrently; group 6 waits briefly then fails.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		user := req.Messages[len(req.Messages)-1].Content
+		if strings.Contains(user, "f6.go") {
+			time.Sleep(60 * time.Millisecond)
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		for i := 1; i <= 5; i++ {
+			name := fmt.Sprintf("f%d.go", i)
+			if strings.Contains(user, name) {
+				json.NewEncoder(w).Encode(reply(fmt.Sprintf("[low] %s:2 - note %d", name, i)))
+				return
+			}
+		}
+		json.NewEncoder(w).Encode(reply("OK"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	c.retryBaseDelay = time.Millisecond
+	_, err = c.GenerateReview(context.Background(), ReviewParams{
+		Diff:          diffBuf.Bytes(),
+		GroupMaxLines: 1,
+		Concurrency:   4,
+		SessionPath:   sessionPath,
+		RepoRoot:      dir,
+	})
+	if err == nil {
+		t.Fatal("expected error from failing group 6")
+	}
+
+	sessions, lerr := LoadReviewSessions(sessionPath, dir)
+	if lerr != nil {
+		t.Fatalf("LoadReviewSessions: %v", lerr)
+	}
+	if len(sessions) != 1 {
+		t.Fatalf("expected 1 saved session, got %d", len(sessions))
+	}
+	if len(sessions[0].CompletedGroups) == 0 {
+		t.Fatalf("expected completed groups to be persisted")
+	}
+	// Every persisted finding count must match the number of completed groups.
+	if len(sessions[0].Findings) != len(sessions[0].CompletedGroups) {
+		t.Errorf("completed=%v findings=%d (possible lost update)", sessions[0].CompletedGroups, len(sessions[0].Findings))
+	}
+}
+
+func TestClientLangIsolation(t *testing.T) {
+	setLang(t, "zh-CN")
+
+	var enPrompt, zhPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		sys := req.Messages[0].Content
+		if strings.Contains(sys, "You are a git commit message generator") {
+			enPrompt = sys
+			json.NewEncoder(w).Encode(reply("feat(core): add per-client lang"))
+			return
+		}
+		zhPrompt = sys
+		json.NewEncoder(w).Encode(reply("feat(core): 支持客户端级语言配置"))
+	}))
+	defer srv.Close()
+
+	cEN := NewClient(srv.URL, "", "test-model", time.Minute)
+	cEN.Lang = "en"
+	cZH := NewClient(srv.URL, "", "test-model", time.Minute)
+	cZH.Lang = "zh-CN"
+
+	diff := []byte("diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1 +1,2 @@\n package a\n+var x = 1\n")
+	if _, err := cEN.GenerateCommit(context.Background(), testCommit(), diff); err != nil {
+		t.Fatalf("cEN.GenerateCommit: %v", err)
+	}
+	if _, err := cZH.GenerateCommit(context.Background(), testCommit(), diff); err != nil {
+		t.Fatalf("cZH.GenerateCommit: %v", err)
+	}
+	if enPrompt == "" || zhPrompt == "" {
+		t.Fatalf("expected both EN and ZH prompts to be sent (en=%v zh=%v)", enPrompt != "", zhPrompt != "")
+	}
+}
+
+func TestChatTTFTSubMillisecondFirstToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		flusher, _ := w.(http.Flusher)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\n")
+		if flusher != nil {
+			flusher.Flush()
+		}
+		time.Sleep(35 * time.Millisecond)
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"!\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	ttft, text, err := c.ChatTTFT(context.Background())
+	if err != nil {
+		t.Fatalf("ChatTTFT returned unexpected error: %v", err)
+	}
+	if text != "ok!" {
+		t.Errorf("text = %q, want %q", text, "ok!")
+	}
+	if ttft < 0 || ttft >= 30 {
+		t.Errorf("ttft = %dms, expected first-token latency (<30ms, not overwritten by delayed 2nd chunk)", ttft)
+	}
+}
+
+func TestTruncateUTF8NonPositive(t *testing.T) {
+	if got := truncateUTF8("hello", -5); got != "" {
+		t.Errorf("truncateUTF8(hello, -5) = %q, want empty", got)
+	}
+	if got := truncateUTF8("hello", 0); got != "" {
+		t.Errorf("truncateUTF8(hello, 0) = %q, want empty", got)
+	}
+}
+
+func TestParseDiffRangesIgnoresAddedPlusPlusLines(t *testing.T) {
+	diff := []byte(`diff --git a/src/calc.go b/src/calc.go
+index 1111..2222 100644
+--- a/src/calc.go
++++ b/src/calc.go
+@@ -1,2 +1,3 @@
+ package calc
++++ bogus/file.go
++var x = 1
+@@ -10,1 +11,2 @@
++var y = 2
+`)
+	ranges := parseDiffRanges(diff)
+	if _, bogus := ranges["bogus/file.go"]; bogus {
+		t.Fatalf("parseDiffRanges mistook added +++ line inside hunk for file header: %v", ranges)
+	}
+	got := ranges["src/calc.go"]
+	if len(got) != 2 || got[0] != [2]int{1, 3} || got[1] != [2]int{11, 12} {
+		t.Errorf("src/calc.go ranges = %v, want [[1 3] [11 12]]", got)
+	}
 }

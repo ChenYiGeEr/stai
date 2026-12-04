@@ -197,3 +197,69 @@ func TestLastTagAndLogRange(t *testing.T) {
 		t.Errorf("LogRangeDir changed cwd: %s", after)
 	}
 }
+
+func TestDiffDirExclude(t *testing.T) {
+	dir := initRepo(t)
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+
+	// Base commit on main so BranchDiffDirExclude and WorkingTreeDiffDirExclude work.
+	os.WriteFile(filepath.Join(dir, "base.txt"), []byte("base\n"), 0o644)
+	run("add", "base.txt")
+	run("commit", "-m", "base")
+	run("checkout", "-b", "feat")
+
+	sub := filepath.Join(dir, "sub")
+	os.MkdirAll(sub, 0o755)
+	os.WriteFile(filepath.Join(dir, "go.sum"), []byte("h1:sum\n"), 0o644)
+	os.WriteFile(filepath.Join(sub, "package-lock.json"), []byte("{}\n"), 0o644)
+	os.WriteFile(filepath.Join(sub, "app.min.js"), []byte("var a=1;\n"), 0o644)
+	os.WriteFile(filepath.Join(sub, "main.go"), []byte("package sub\n"), 0o644)
+	run("add", ".")
+
+	exclude := []string{"go.sum", "package-lock.json", "*.min.js"}
+
+	// StagedDiffDirExclude from nested subdir must still include repo files and exclude patterns.
+	staged, err := StagedDiffDirExclude(sub, exclude)
+	if err != nil {
+		t.Fatalf("StagedDiffDirExclude: %v", err)
+	}
+	if !bytes.Contains(staged, []byte("sub/main.go")) {
+		t.Errorf("expected sub/main.go in staged diff, got:\n%s", staged)
+	}
+	for _, banned := range []string{"go.sum", "package-lock.json", "app.min.js"} {
+		if bytes.Contains(staged, []byte(banned)) {
+			t.Errorf("staged diff should have excluded %s:\n%s", banned, staged)
+		}
+	}
+
+	// WorkingTreeDiffDirExclude also excludes the same patterns.
+	wt, err := WorkingTreeDiffDirExclude(dir, exclude)
+	if err != nil {
+		t.Fatalf("WorkingTreeDiffDirExclude: %v", err)
+	}
+	if !bytes.Contains(wt, []byte("sub/main.go")) || bytes.Contains(wt, []byte("go.sum")) {
+		t.Errorf("unexpected working tree diff:\n%s", wt)
+	}
+
+	// Commit and verify BranchDiffDirExclude.
+	run("commit", "-m", "feat")
+	branch, err := BranchDiffDirExclude(dir, "main", exclude)
+	if err != nil {
+		t.Fatalf("BranchDiffDirExclude: %v", err)
+	}
+	if !bytes.Contains(branch, []byte("sub/main.go")) {
+		t.Errorf("expected sub/main.go in branch diff, got:\n%s", branch)
+	}
+	for _, banned := range []string{"go.sum", "package-lock.json", "app.min.js"} {
+		if bytes.Contains(branch, []byte(banned)) {
+			t.Errorf("branch diff should have excluded %s:\n%s", banned, branch)
+		}
+	}
+}

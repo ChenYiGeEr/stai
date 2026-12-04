@@ -5,16 +5,32 @@
 // lives here.
 package i18n
 
-import "fmt"
+import (
+	"fmt"
+	"sync"
+)
 
-// lang is the active language code: "zh-CN" or "en".
-var lang = "zh-CN"
+// lang is the active language code: "zh-CN" or "en", guarded by langMu so
+// concurrent readers (e.g. parallel review workers or MCP) never race.
+var (
+	langMu sync.RWMutex
+	lang   = "zh-CN"
+)
 
-// SetLang sets the active language. Call once after config load.
-func SetLang(l string) { lang = l }
+// SetLang sets the active language.
+func SetLang(l string) {
+	langMu.Lock()
+	lang = l
+	langMu.Unlock()
+}
 
 // Current returns the active language code.
-func Current() string { return lang }
+func Current() string {
+	langMu.RLock()
+	l := lang
+	langMu.RUnlock()
+	return l
+}
 
 // Normalize validates l strictly: only "zh-CN" and "en" are accepted. It
 // returns the fallback "zh-CN" and false for anything else.
@@ -29,7 +45,8 @@ func Normalize(l string) (string, bool) {
 // when given. Unknown keys fall back to zh-CN, then render as "!key!" so a
 // missing translation is visible instead of silently blank.
 func T(key string, args ...any) string {
-	s, ok := messages[lang][key]
+	cur := Current()
+	s, ok := messages[cur][key]
 	if !ok {
 		s, ok = messages["zh-CN"][key]
 	}

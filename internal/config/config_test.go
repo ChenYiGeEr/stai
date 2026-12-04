@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
@@ -528,5 +529,145 @@ no_mcp_fallback = true
 	cfg := Default()
 	if err := loadFile(&cfg, p); err != nil {
 		t.Fatalf("legacy [review_loop] section should be ignored, got error: %v", err)
+	}
+}
+
+func TestLoadFileArrayCommasEscapesAndMultiline(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "config.toml")
+	raw := `
+[global]
+ignore_patterns = [
+  "*.lock",
+  # inline comment inside multiline array
+  "vendor/**",
+]
+
+[provider]
+model = "my-\"quoted\"-#model" # trailing comment after escaped quote
+
+[review]
+rules = [
+  "check err, avoid swallowing",
+  'keep, literal "quotes"',
+  "avoid \"panic\" in libs",
+]
+`
+	if err := os.WriteFile(p, []byte(raw), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	if err := loadFile(&cfg, p); err != nil {
+		t.Fatalf("loadFile failed: %v", err)
+	}
+	if cfg.Provider.Model != `my-"quoted"-#model` {
+		t.Errorf("model = %q, want %q", cfg.Provider.Model, `my-"quoted"-#model`)
+	}
+	if len(cfg.Global.IgnorePatterns) != 2 || cfg.Global.IgnorePatterns[0] != "*.lock" || cfg.Global.IgnorePatterns[1] != "vendor/**" {
+		t.Errorf("ignore_patterns = %#v", cfg.Global.IgnorePatterns)
+	}
+	wantRules := []string{
+		"check err, avoid swallowing",
+		`keep, literal "quotes"`,
+		`avoid "panic" in libs`,
+	}
+	if len(cfg.Review.Rules) != len(wantRules) {
+		t.Fatalf("rules = %#v, want %#v", cfg.Review.Rules, wantRules)
+	}
+	for i, w := range wantRules {
+		if cfg.Review.Rules[i] != w {
+			t.Errorf("rules[%d] = %q, want %q", i, cfg.Review.Rules[i], w)
+		}
+	}
+}
+
+func TestLoadFileRejectsUnclosedMultilineArray(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(p, []byte("[review]\nrules = [\n  \"unclosed\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	if err := loadFile(&cfg, p); err == nil {
+		t.Fatal("expected error for unclosed multi-line array")
+	}
+}
+
+func TestLoadFileEmptyIgnorePatternsDisablesDefaults(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(p, []byte("[global]\nignore_patterns = []\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Default()
+	if len(cfg.Global.IgnorePatterns) == 0 {
+		t.Fatal("expected non-empty default ignore_patterns")
+	}
+	if err := loadFile(&cfg, p); err != nil {
+		t.Fatalf("loadFile: %v", err)
+	}
+	if len(cfg.Global.IgnorePatterns) != 0 {
+		t.Errorf("ignore_patterns = %#v, want empty", cfg.Global.IgnorePatterns)
+	}
+}
+
+func TestLoadForDirLoadsTargetRepoConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("STAI_MODEL", "")
+	t.Setenv("STAI_BASE_URL", "")
+	t.Setenv("STAI_LANG", "")
+
+	initGitRepo := func(tomlBody string) string {
+		t.Helper()
+		dir := t.TempDir()
+		if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+			t.Fatalf("git init: %v\n%s", err, out)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".stai.toml"), []byte(tomlBody), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+
+	repoA := initGitRepo("[review]\nrules = [\"rule-from-A\"]\n[pre_push]\nbase_ref = \"origin/a\"\n")
+	repoB := initGitRepo("[review]\nrules = [\"rule-from-B\"]\n[pre_push]\nbase_ref = \"origin/b\"\n")
+
+	origWD, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chdir(repoA); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origWD) })
+
+	cfg, err := LoadForDir(repoB)
+	if err != nil {
+		t.Fatalf("LoadForDir(repoB): %v", err)
+	}
+	if len(cfg.Review.Rules) != 1 || cfg.Review.Rules[0] != "rule-from-B" {
+		t.Errorf("Review.Rules = %#v, want [rule-from-B]", cfg.Review.Rules)
+	}
+	if cfg.PrePush.BaseRef != "origin/b" {
+		t.Errorf("PrePush.BaseRef = %q, want origin/b", cfg.PrePush.BaseRef)
+	}
+}
+
+func TestParseStringLegacyBackslashCompat(t *testing.T) {
+	// Legacy Windows paths or raw backslashes in double quotes must keep loading.
+	got, err := parseString(`"C:\Users\alice\stai.log"`)
+	if err != nil {
+		t.Fatalf("expected legacy backslash string to load, got error: %v", err)
+	}
+	if got != `C:\Users\alice\stai.log` {
+		t.Errorf("got %q, want %q", got, `C:\Users\alice\stai.log`)
+	}
+	// Escaped double quotes still unescape properly.
+	got, err = parseString(`"say \"hi\""`)
+	if err != nil || got != `say "hi"` {
+		t.Errorf("escaped quote: got %q, %v", got, err)
+	}
+	// Unescaped internal double quote must still fail.
+	if _, err := parseString(`"bad"quote"`); err == nil {
+		t.Errorf("expected error for unescaped inner double quote")
 	}
 }

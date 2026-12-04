@@ -57,6 +57,17 @@ func LoadReviewSessions(path string, repoRoot string) ([]reviewSession, error) {
 	if path == "" {
 		return nil, nil
 	}
+	kr, err := loadSecretKeyring(repoRoot)
+	if err != nil {
+		return nil, nil
+	}
+	return loadReviewSessionsWithSecret(path, kr.latest)
+}
+
+func loadReviewSessionsWithSecret(path string, secret []byte) ([]reviewSession, error) {
+	if path == "" {
+		return nil, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -74,7 +85,7 @@ func LoadReviewSessions(path string, repoRoot string) ([]reviewSession, error) {
 			line = bytes.TrimRight(line, "\r\n")
 			var e reviewSession
 			if json.Unmarshal(line, &e) == nil && e.ID != "" {
-				if verifySessionMAC(repoRoot, &e) {
+				if verifySessionMACWithSecret(secret, &e) {
 					entries = append(entries, e)
 				}
 			}
@@ -95,12 +106,19 @@ func SaveReviewSessions(path string, entries []reviewSession, repoRoot string) e
 	if path == "" {
 		return nil
 	}
-	// Clone entries to avoid modifying caller's slice
-	clone := append([]reviewSession(nil), entries...)
 	secret, err := repoSecret(repoRoot)
 	if err != nil {
 		return err
 	}
+	return saveReviewSessionsWithSecret(path, entries, secret)
+}
+
+func saveReviewSessionsWithSecret(path string, entries []reviewSession, secret []byte) error {
+	if path == "" {
+		return nil
+	}
+	// Clone entries to avoid modifying caller's slice
+	clone := append([]reviewSession(nil), entries...)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
@@ -179,17 +197,25 @@ func computeSessionMAC(secret []byte, s *reviewSession) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
+// verifySessionMACWithSecret verifies a session entry against an already-loaded secret.
+func verifySessionMACWithSecret(secret []byte, s *reviewSession) bool {
+	if s.MAC == "" || len(secret) == 0 {
+		return false // entries without MAC are rejected
+	}
+	expected := computeSessionMAC(secret, s)
+	return hmac.Equal([]byte(expected), []byte(s.MAC))
+}
+
 // verifySessionMAC verifies the HMAC of a session entry.
 func verifySessionMAC(repoRoot string, s *reviewSession) bool {
 	if s.MAC == "" {
 		return false // entries without MAC are rejected
 	}
-	secret, err := repoSecret(repoRoot)
+	kr, err := loadSecretKeyring(repoRoot)
 	if err != nil {
 		return false
 	}
-	expected := computeSessionMAC(secret, s)
-	return hmac.Equal([]byte(expected), []byte(s.MAC))
+	return verifySessionMACWithSecret(kr.latest, s)
 }
 
 // CompactReviewSessions removes expired entries and deduplicates by ID
@@ -199,6 +225,10 @@ func CompactReviewSessions(entries []reviewSession, repoRoot string) []reviewSes
 	if err != nil {
 		return entries
 	}
+	return compactReviewSessionsWithSecret(entries, secret)
+}
+
+func compactReviewSessionsWithSecret(entries []reviewSession, secret []byte) []reviewSession {
 	cutoff := time.Now().Add(-sessionMaxAge)
 	latest := make(map[string]reviewSession)
 	for _, e := range entries {
@@ -252,7 +282,7 @@ func UpsertReviewSession(path string, entry reviewSession, repoRoot string) erro
 	if len(b) > sessionMaxSize {
 		return fmt.Errorf("review session entry too large (%d bytes, limit %d)", len(b), sessionMaxSize)
 	}
-	entries, err := LoadReviewSessions(path, repoRoot)
+	entries, err := loadReviewSessionsWithSecret(path, secret)
 	if err != nil {
 		return err
 	}
@@ -267,12 +297,19 @@ func UpsertReviewSession(path string, entry reviewSession, repoRoot string) erro
 	if !replaced {
 		entries = append(entries, entry)
 	}
-	return SaveReviewSessions(path, CompactReviewSessions(entries, repoRoot), repoRoot)
+	return saveReviewSessionsWithSecret(path, compactReviewSessionsWithSecret(entries, secret), secret)
 }
 
 // DeleteReviewSession removes the entry with the given ID.
 func DeleteReviewSession(path, id string, repoRoot string) error {
-	entries, err := LoadReviewSessions(path, repoRoot)
+	if path == "" {
+		return nil
+	}
+	kr, err := loadSecretKeyring(repoRoot)
+	if err != nil {
+		return nil
+	}
+	entries, err := loadReviewSessionsWithSecret(path, kr.latest)
 	if err != nil || len(entries) == 0 {
 		return err
 	}
@@ -288,7 +325,7 @@ func DeleteReviewSession(path, id string, repoRoot string) error {
 	if !removed {
 		return nil
 	}
-	return SaveReviewSessions(path, kept, repoRoot)
+	return saveReviewSessionsWithSecret(path, kept, kr.latest)
 }
 
 // FindReviewSession returns the session whose ID starts with shortID.

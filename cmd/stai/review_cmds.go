@@ -25,8 +25,23 @@ import (
 // carries either the full report (few findings) or a summary plus the
 // report-file path.
 func cmdReview(args []string) {
-	fs := flag.NewFlagSet("review", flag.ExitOnError)
-	strictFlag := fs.Bool("strict", false, "exit non-zero on high-severity findings (pre-commit mode)")
+	runReviewCommand("review", args, false)
+}
+
+// cmdReviewBranch implements "stai review-branch": AI review of the branch
+// diff against pre_push.base_ref (M3-B). Advisory by default; -strict makes
+// it exit non-zero on high-severity findings.
+func cmdReviewBranch(args []string) {
+	runReviewCommand("review-branch", args, true)
+}
+
+func runReviewCommand(command string, args []string, isBranch bool) {
+	strictHelp := "exit non-zero on high-severity findings (pre-commit mode)"
+	if isBranch {
+		strictHelp = "exit non-zero on high-severity findings"
+	}
+	fs := flag.NewFlagSet(command, flag.ExitOnError)
+	strictFlag := fs.Bool("strict", false, strictHelp)
 	noColorFlag := fs.Bool("no-color", false, "disable ANSI colors in output")
 	noCacheFlag := fs.Bool("no-cache", false, "bypass the local review cache")
 	noValidateFlag := fs.Bool("no-validate-locations", false, "skip file/line validation of findings")
@@ -38,30 +53,39 @@ func cmdReview(args []string) {
 		fatal(fmt.Errorf("invalid -format %q (want text or json)", *formatFlag))
 	}
 
-	cfg := loadConfig()
+	repoDir, err := resolveRepoDir(fs.Arg(0))
+	fatal(err)
 
-	repoDir := ""
-	if fs.NArg() > 0 {
-		repoDir = fs.Arg(0)
-	}
-	if repoDir == "" {
-		var err error
-		repoDir, err = os.Getwd()
-		fatal(err)
-	}
-	// Resolve to absolute path early for security
-	absRepoDir, err := filepath.Abs(repoDir)
-	if err != nil {
-		fatal(fmt.Errorf("resolve repo dir: %w", err))
-	}
-	repoDir = absRepoDir
+	cfg := loadConfigForDir(repoDir)
 
 	reviewBaseURL, _, reviewModel, reviewTemperature := reviewProvider(cfg)
-	logf("review start args=%q model=%s base_url=%s temperature=%v", args, reviewModel, reviewBaseURL, reviewTemperature)
-
-	diff, err := git.StagedDiffDir(repoDir)
+	var diff []byte
+	var rawCheck func() ([]byte, error)
+	if isBranch {
+		baseRef := cfg.PrePush.BaseRef
+		logf("review-branch start args=%q model=%s base_url=%s base=%s temperature=%v", args, reviewModel, reviewBaseURL, baseRef, reviewTemperature)
+		diff, err = git.BranchDiffDirExclude(repoDir, baseRef, cfg.Global.IgnorePatterns)
+		rawCheck = func() ([]byte, error) { return git.BranchDiffDir(repoDir, baseRef) }
+	} else {
+		logf("review start args=%q model=%s base_url=%s temperature=%v", args, reviewModel, reviewBaseURL, reviewTemperature)
+		diff, err = git.StagedDiffDirExclude(repoDir, cfg.Global.IgnorePatterns)
+		rawCheck = func() ([]byte, error) { return git.StagedDiffDir(repoDir) }
+	}
 	fatal(err)
 	if len(bytes.TrimSpace(diff)) == 0 {
+		if len(cfg.Global.IgnorePatterns) > 0 {
+			if rawDiff, rerr := rawCheck(); rerr == nil && len(bytes.TrimSpace(rawDiff)) > 0 {
+				syncReviewManifest(cfg, repoDir, command, nil, nil)
+				if code := presentReviewResult(cfg, repoDir, nil, nil, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
+					os.Exit(code)
+				}
+				return
+			}
+		}
+		if isBranch {
+			fmt.Fprintf(os.Stderr, i18n.T("ahead_none")+"\n", cfg.PrePush.BaseRef)
+			return
+		}
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("staged_empty"))
 		os.Exit(2)
 	}
@@ -69,21 +93,30 @@ func cmdReview(args []string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	findings, err := generateReview(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag)
-	syncReviewManifest(cfg, repoDir, "review", diff, findings)
-	var code int
-	if *formatFlag == "json" {
-		code = presentReviewJSON(findings, err, *outputFlag, "review")
-	} else {
-		code = presentReview(cfg, repoDir, findings, err, *noColorFlag, "review")
-	}
-	if code != 0 {
+	syncReviewManifest(cfg, repoDir, command, diff, findings)
+	if code := presentReviewResult(cfg, repoDir, findings, err, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
 		os.Exit(code)
 	}
 
-	if (*strictFlag || cfg.Review.Strict) && ai.HasHigh(findings) {
-		logf("review blocked commit (strict, high severity)")
+	strictEnabled := *strictFlag || cfg.Review.Strict
+	if isBranch {
+		strictEnabled = *strictFlag || cfg.PrePush.Strict
+	}
+	if strictEnabled && ai.HasHigh(findings) {
+		if isBranch {
+			logf("review-branch blocked push (strict, high severity)")
+		} else {
+			logf("review blocked commit (strict, high severity)")
+		}
 		os.Exit(1)
 	}
+}
+
+func presentReviewResult(cfg config.Config, repoDir string, findings []ai.Finding, err error, format, output string, noColor bool, command string) int {
+	if format == "json" {
+		return presentReviewJSON(findings, err, output, command)
+	}
+	return presentReview(cfg, repoDir, findings, err, noColor, command)
 }
 
 // reviewProvider resolves the effective endpoint for review: the review.*
@@ -110,11 +143,7 @@ func reviewProvider(cfg config.Config) (baseURL, apiKey, model string, temperatu
 // generateReview asks the configured model to review diff. Both the review
 // command and the pre-commit hook use it so provider wiring lives in one place.
 func generateReview(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string) ([]ai.Finding, error) {
-	baseURL, apiKey, model, temperature := reviewProvider(cfg)
-	client := ai.NewClient(baseURL, apiKey, model,
-		time.Duration(cfg.Provider.TimeoutSec)*time.Second)
-	client.Temperature = temperature
-	client.Logf = logf
+	client := newReviewAIClient(cfg)
 
 	repoRoot := ""
 	if root, err := git.RepoRootAt(repoDir); err == nil {
@@ -413,72 +442,6 @@ func writeReportFile(cfg config.Config, repoDir string, findings []ai.Finding) (
 		return "", err
 	}
 	return path, nil
-}
-
-// cmdReviewBranch implements "stai review-branch": AI review of the branch
-// diff against pre_push.base_ref (M3-B). Advisory by default; -strict makes
-// it exit non-zero on high-severity findings.
-func cmdReviewBranch(args []string) {
-	fs := flag.NewFlagSet("review-branch", flag.ExitOnError)
-	strictFlag := fs.Bool("strict", false, "exit non-zero on high-severity findings")
-	noColorFlag := fs.Bool("no-color", false, "disable ANSI colors in output")
-	noCacheFlag := fs.Bool("no-cache", false, "bypass the local review cache")
-	noValidateFlag := fs.Bool("no-validate-locations", false, "skip file/line validation of findings")
-	formatFlag := fs.String("format", "text", "output format: text or json")
-	outputFlag := fs.String("output", "", "write output to file instead of stdout (json format only)")
-	resumeFlag := fs.String("resume", "", "resume an interrupted review by session id")
-	fs.Parse(args)
-	if *formatFlag != "text" && *formatFlag != "json" {
-		fatal(fmt.Errorf("invalid -format %q (want text or json)", *formatFlag))
-	}
-
-	cfg := loadConfig()
-
-	repoDir := ""
-	if fs.NArg() > 0 {
-		repoDir = fs.Arg(0)
-	}
-	if repoDir == "" {
-		var err error
-		repoDir, err = os.Getwd()
-		fatal(err)
-	}
-	// Resolve to absolute path early for security
-	absRepoDir, err := filepath.Abs(repoDir)
-	if err != nil {
-		fatal(fmt.Errorf("resolve repo dir: %w", err))
-	}
-	repoDir = absRepoDir
-
-	baseRef := cfg.PrePush.BaseRef
-	reviewBaseURL, _, reviewModel, reviewTemperature := reviewProvider(cfg)
-	logf("review-branch start args=%q model=%s base_url=%s base=%s temperature=%v", args, reviewModel, reviewBaseURL, baseRef, reviewTemperature)
-
-	diff, err := git.BranchDiffDir(repoDir, baseRef)
-	fatal(err)
-	if len(bytes.TrimSpace(diff)) == 0 {
-		fmt.Fprintf(os.Stderr, i18n.T("ahead_none")+"\n", baseRef)
-		return
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	findings, err := generateReview(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag)
-	syncReviewManifest(cfg, repoDir, "review-branch", diff, findings)
-	var code int
-	if *formatFlag == "json" {
-		code = presentReviewJSON(findings, err, *outputFlag, "review-branch")
-	} else {
-		code = presentReview(cfg, repoDir, findings, err, *noColorFlag, "review-branch")
-	}
-	if code != 0 {
-		os.Exit(code)
-	}
-
-	if (*strictFlag || cfg.PrePush.Strict) && ai.HasHigh(findings) {
-		logf("review-branch blocked push (strict, high severity)")
-		os.Exit(1)
-	}
 }
 
 // syncReviewManifest writes .git/stai-review-fixes.json when this run parsed

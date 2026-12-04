@@ -18,11 +18,16 @@ import (
 
 const version = "v0.1.0"
 
-// loadConfig loads the layered config, wires the output language into both
-// the CLI text (i18n) and the AI prompts (ai), and sets the log path.
-// Every command uses this instead of calling config.Load directly.
+// loadConfig loads the layered config for the current working directory.
 func loadConfig() config.Config {
-	cfg, err := config.Load()
+	return loadConfigForDir("")
+}
+
+// loadConfigForDir loads the layered config for the repository at dir ("" =
+// current directory), wires the output language into both the CLI text (i18n)
+// and the AI prompts (ai), and sets the log path.
+func loadConfigForDir(dir string) config.Config {
+	cfg, err := config.LoadForDir(dir)
 	fatal(err)
 	setLangFromConfig(cfg)
 	if _, ok := i18n.Normalize(cfg.Global.Lang); !ok {
@@ -33,7 +38,7 @@ func loadConfig() config.Config {
 	if insecure, perm := config.FileInsecure(); insecure {
 		fmt.Fprintf(os.Stderr, i18n.T("config_perms_insecure")+"\n", perm, config.GlobalPath())
 	}
-	logPath = cfg.Log.Path
+	setLogPath(cfg.Log.Path)
 	return cfg
 }
 
@@ -46,16 +51,14 @@ func setLangFromConfig(cfg config.Config) {
 	ai.SetLang(lang)
 }
 
-// initLang wires the configured language before command dispatch, so even
-// usage/error text on paths that never load the config (no args, unknown
-// command) honors [global] lang and STAI_LANG. Silent: commands that do
-// load the config warn there via loadConfig.
+// initLang wires the configured language before command dispatch without
+// spawning git, so usage/error text on paths that never load full config
+// (no args, unknown command, missing CLI args) honors [global] lang and
+// STAI_LANG without paying a duplicate git rev-parse on every invocation.
 func initLang() {
-	cfg, err := config.Load()
-	if err != nil {
-		return // broken config: stay on the zh-CN default
-	}
-	setLangFromConfig(cfg)
+	lang, _ := i18n.Normalize(config.LoadGlobalLang())
+	i18n.SetLang(lang)
+	ai.SetLang(lang)
 }
 
 func main() {

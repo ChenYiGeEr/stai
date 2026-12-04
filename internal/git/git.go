@@ -42,19 +42,13 @@ func StagedDiff() ([]byte, error) {
 // receive an empty diff with a nil error and must check len(diff) themselves
 // (they surface a localized hint and skip the model call).
 func StagedDiffDir(dir string) ([]byte, error) {
-	args := []string{"diff", "--cached", "--no-ext-diff", "--no-color"}
-	if dir != "" {
-		args = append([]string{"-C", dir}, args...)
-	}
-	out, err := exec.Command("git", args...).Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("git diff: %s", strings.TrimSpace(string(ee.Stderr)))
-		}
-		return nil, fmt.Errorf("git diff: %w", err)
-	}
-	return out, nil
+	return StagedDiffDirExclude(dir, nil)
+}
+
+// StagedDiffDirExclude is StagedDiffDir with git pathspec exclusion globs
+// (e.g. lockfiles or minified assets).
+func StagedDiffDirExclude(dir string, exclude []string) ([]byte, error) {
+	return runGitDiff(dir, []string{"diff", "--cached", "--no-ext-diff", "--no-color"}, exclude)
 }
 
 // BranchDiffDir returns the diff of the current branch against baseRef
@@ -62,22 +56,15 @@ func StagedDiffDir(dir string) ([]byte, error) {
 // It uses git's --merge-base form so the comparison is against the merge base
 // of baseRef and HEAD, matching what a PR would show.
 func BranchDiffDir(dir, baseRef string) ([]byte, error) {
+	return BranchDiffDirExclude(dir, baseRef, nil)
+}
+
+// BranchDiffDirExclude is BranchDiffDir with git pathspec exclusion globs.
+func BranchDiffDirExclude(dir, baseRef string, exclude []string) ([]byte, error) {
 	if baseRef == "" {
 		baseRef = "origin/main"
 	}
-	args := []string{"diff", "--merge-base", baseRef, "HEAD", "--no-ext-diff", "--no-color"}
-	if dir != "" {
-		args = append([]string{"-C", dir}, args...)
-	}
-	out, err := exec.Command("git", args...).Output()
-	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			return nil, fmt.Errorf("git diff: %s", strings.TrimSpace(string(ee.Stderr)))
-		}
-		return nil, fmt.Errorf("git diff: %w", err)
-	}
-	return out, nil
+	return runGitDiff(dir, []string{"diff", "--merge-base", baseRef, "HEAD", "--no-ext-diff", "--no-color"}, exclude)
 }
 
 // WorkingTreeDiffDir returns the diff of the working tree against HEAD for
@@ -86,10 +73,21 @@ func BranchDiffDir(dir, baseRef string) ([]byte, error) {
 // working tree is NOT an error: callers receive an empty diff with a nil
 // error and must check len(diff) themselves.
 func WorkingTreeDiffDir(dir string) ([]byte, error) {
-	args := []string{"diff", "HEAD", "--no-ext-diff", "--no-color"}
+	return WorkingTreeDiffDirExclude(dir, nil)
+}
+
+// WorkingTreeDiffDirExclude is WorkingTreeDiffDir with git pathspec exclusion globs.
+func WorkingTreeDiffDirExclude(dir string, exclude []string) ([]byte, error) {
+	return runGitDiff(dir, []string{"diff", "HEAD", "--no-ext-diff", "--no-color"}, exclude)
+}
+
+func runGitDiff(dir string, baseArgs []string, exclude []string) ([]byte, error) {
+	args := make([]string, 0, len(baseArgs)+2+len(exclude)*2)
 	if dir != "" {
-		args = append([]string{"-C", dir}, args...)
+		args = append(args, "-C", dir)
 	}
+	args = append(args, baseArgs...)
+	args = appendExcludePathspecs(args, exclude)
 	out, err := exec.Command("git", args...).Output()
 	if err != nil {
 		var ee *exec.ExitError
@@ -99,6 +97,26 @@ func WorkingTreeDiffDir(dir string) ([]byte, error) {
 		return nil, fmt.Errorf("git diff: %w", err)
 	}
 	return out, nil
+}
+
+func appendExcludePathspecs(args []string, exclude []string) []string {
+	var specs []string
+	for _, raw := range exclude {
+		pat := strings.TrimSpace(raw)
+		pat = strings.TrimPrefix(pat, "/")
+		if pat == "" {
+			continue
+		}
+		specs = append(specs, ":(top,exclude,glob)"+pat)
+		if !strings.Contains(pat, "/") {
+			specs = append(specs, ":(top,exclude,glob)**/"+pat)
+		}
+	}
+	if len(specs) == 0 {
+		return args
+	}
+	args = append(args, "--", ":(top)")
+	return append(args, specs...)
 }
 
 // runGit runs git with args, capturing stderr (and any partial stdout) so

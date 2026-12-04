@@ -19,8 +19,27 @@ import (
 // Global holds process-wide settings. Lang drives both the CLI text and the
 // AI output language; it is normalized (strict "zh-CN"/"en", invalid values
 // fall back to zh-CN with a warning) by the caller after Load.
+// IgnorePatterns lists git pathspec glob patterns excluded from diffs sent to
+// the model (lockfiles, minified bundles, etc.). Setting it to [] disables
+// exclusions.
 type Global struct {
-	Lang string // "zh-CN" (default) or "en"
+	Lang           string   // "zh-CN" (default) or "en"
+	IgnorePatterns []string // git diff exclude globs (lockfiles, minified assets, ...)
+}
+
+// DefaultIgnorePatterns are excluded from git diffs by default so lockfiles
+// and minified bundles do not eat the model's context budget.
+var DefaultIgnorePatterns = []string{
+	"package-lock.json",
+	"yarn.lock",
+	"pnpm-lock.yaml",
+	"Cargo.lock",
+	"go.sum",
+	"poetry.lock",
+	"Gemfile.lock",
+	"composer.lock",
+	"*.min.js",
+	"*.min.css",
 }
 
 type Provider struct {
@@ -226,7 +245,10 @@ type Config struct {
 func Default() Config {
 	home, _ := os.UserHomeDir()
 	return Config{
-		Global: Global{Lang: "zh-CN"},
+		Global: Global{
+			Lang:           "zh-CN",
+			IgnorePatterns: append([]string(nil), DefaultIgnorePatterns...),
+		},
 		Provider: Provider{
 			BaseURL:    "http://localhost:11434/v1", // local Ollama by default
 			APIKey:     "",
@@ -295,9 +317,34 @@ func Default() Config {
 	}
 }
 
+// LoadGlobalLang returns the configured language from STAI_LANG or the global
+// config file without invoking git. Used at CLI startup before command dispatch
+// so usage/error messages honor the user's language without spawning an extra
+// git subprocess on every invocation.
+func LoadGlobalLang() string {
+	if v := os.Getenv("STAI_LANG"); v != "" {
+		return v
+	}
+	cfg := Default()
+	if p := GlobalPath(); p != "" {
+		if err := loadFile(&cfg, p); err != nil {
+			return cfg.Global.Lang
+		}
+	}
+	return cfg.Global.Lang
+}
+
 // Load builds the effective configuration for the current repository.
 // Precedence (lowest to highest): defaults, global file, repo file, env.
 func Load() (Config, error) {
+	return LoadForDir("")
+}
+
+// LoadForDir builds the effective configuration for the repository at dir
+// ("" = current working directory). Commands that accept an explicit repo
+// path (such as SourceTree custom actions passing $REPO or MCP calls passing
+// repo_dir) must use this so the target repository's .stai.toml takes effect.
+func LoadForDir(dir string) (Config, error) {
 	cfg := Default()
 
 	home, err := os.UserHomeDir()
@@ -307,7 +354,7 @@ func Load() (Config, error) {
 		}
 	}
 
-	if root, err := git.RepoRoot(); err == nil {
+	if root, err := git.RepoRootAt(dir); err == nil {
 		if err := loadFile(&cfg, filepath.Join(root, ".stai.toml")); err != nil && !os.IsNotExist(err) {
 			return cfg, fmt.Errorf("repo config: %w", err)
 		}
@@ -394,8 +441,8 @@ func applyEnv(cfg *Config) {
 
 // loadFile parses a minimal TOML subset: [section] headers, [[review.rule]]
 // array-of-table headers, scalar key = value pairs (strings, integers,
-// booleans), single-line arrays of strings, # comments. That covers every
-// config stai defines without pulling in a TOML dependency.
+// booleans), single- and multi-line arrays of strings, # comments. That covers
+// every config stai defines without pulling in a TOML dependency.
 func loadFile(cfg *Config, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
@@ -429,29 +476,92 @@ func loadFile(cfg *Config, path string) error {
 		}
 		key = strings.TrimSpace(key)
 		val = strings.TrimSpace(val)
+		startLine := lineNo
+		if strings.HasPrefix(val, "[") {
+			depth := arrayBracketDelta(val)
+			for depth > 0 {
+				if !sc.Scan() {
+					if err := sc.Err(); err != nil {
+						return err
+					}
+					return fmt.Errorf("%s:%d: unclosed array for key %q", path, startLine, key)
+				}
+				lineNo++
+				next := stripComment(strings.TrimSpace(sc.Text()))
+				if next == "" {
+					continue
+				}
+				val += " " + next
+				depth += arrayBracketDelta(next)
+			}
+		}
 		if section == "review.rule" {
 			if len(cfg.Review.RuleSets) == 0 {
-				return fmt.Errorf("%s:%d: key %q before any [[review.rule]] header", path, lineNo, key)
+				return fmt.Errorf("%s:%d: key %q before any [[review.rule]] header", path, startLine, key)
 			}
 			if err := setRule(&cfg.Review.RuleSets[len(cfg.Review.RuleSets)-1], key, val); err != nil {
-				return fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				return fmt.Errorf("%s:%d: %w", path, startLine, err)
 			}
 			continue
 		}
 		if err := set(cfg, section, key, val); err != nil {
-			return fmt.Errorf("%s:%d: %w", path, lineNo, err)
+			return fmt.Errorf("%s:%d: %w", path, startLine, err)
 		}
 	}
 	return sc.Err()
 }
 
-// stripComment removes a trailing # comment, leaving # inside quoted strings
-// untouched (URLs and messages may legitimately contain it).
-func stripComment(s string) string {
+// arrayBracketDelta returns the net count of '[' minus ']' outside quoted
+// strings in s, used to detect multi-line arrays in loadFile.
+func arrayBracketDelta(s string) int {
 	var quote byte
+	escaped := false
+	delta := 0
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		if quote != 0 {
+			if quote == '"' && escaped {
+				escaped = false
+				continue
+			}
+			if quote == '"' && c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '[':
+			delta++
+		case ']':
+			delta--
+		}
+	}
+	return delta
+}
+
+// stripComment removes a trailing # comment, leaving # inside quoted strings
+// untouched (URLs and messages may legitimately contain it). Escaped quotes
+// inside double-quoted strings do not prematurely end the quote.
+func stripComment(s string) string {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote == '"' && escaped {
+				escaped = false
+				continue
+			}
+			if quote == '"' && c == '\\' {
+				escaped = true
+				continue
+			}
 			if c == quote {
 				quote = 0
 			}
@@ -478,6 +588,8 @@ func set(cfg *Config, section, key, raw string) error {
 	switch section + "." + key {
 	case "global.lang":
 		err = setString(raw, &cfg.Global.Lang)
+	case "global.ignore_patterns":
+		err = setStrings(raw, &cfg.Global.IgnorePatterns)
 	case "provider.base_url":
 		err = setString(raw, &cfg.Provider.BaseURL)
 	case "provider.api_key":
@@ -676,21 +788,76 @@ func setFloatPtr(raw string, dst **float64) error {
 	return nil
 }
 
-// setStrings parses a single-line array such as ["feat", "fix"].
+// setStrings parses a TOML array of quoted strings such as ["feat", "fix"],
+// supporting commas and escaped quotes inside elements as well as trailing
+// commas (including multi-line arrays joined by loadFile).
 func setStrings(raw string, dst *[]string) error {
 	if !strings.HasPrefix(raw, "[") || !strings.HasSuffix(raw, "]") {
 		return fmt.Errorf("expected an array like [\"a\", \"b\"], got %q", raw)
 	}
 	inner := strings.TrimSpace(raw[1 : len(raw)-1])
 	out := []string{}
-	if inner != "" {
-		for _, item := range strings.Split(inner, ",") {
-			v, err := parseString(strings.TrimSpace(item))
-			if err != nil {
-				return err
-			}
-			out = append(out, v)
+	if inner == "" {
+		*dst = out
+		return nil
+	}
+	i := 0
+	for i < len(inner) {
+		for i < len(inner) && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n') {
+			i++
 		}
+		if i >= len(inner) {
+			break
+		}
+		q := inner[i]
+		if q != '"' && q != '\'' {
+			start := i
+			for i < len(inner) && inner[i] != ',' {
+				i++
+			}
+			return fmt.Errorf("unsupported value %q (use a quoted string)", strings.TrimSpace(inner[start:i]))
+		}
+		start := i
+		i++ // consume opening quote
+		escaped := false
+		closed := false
+		for i < len(inner) {
+			c := inner[i]
+			if q == '"' && escaped {
+				escaped = false
+				i++
+				continue
+			}
+			if q == '"' && c == '\\' {
+				escaped = true
+				i++
+				continue
+			}
+			if c == q {
+				i++
+				closed = true
+				break
+			}
+			i++
+		}
+		if !closed {
+			return fmt.Errorf("unterminated string in array: %s", inner[start:])
+		}
+		v, err := parseString(inner[start:i])
+		if err != nil {
+			return err
+		}
+		out = append(out, v)
+		for i < len(inner) && (inner[i] == ' ' || inner[i] == '\t' || inner[i] == '\r' || inner[i] == '\n') {
+			i++
+		}
+		if i >= len(inner) {
+			break
+		}
+		if inner[i] != ',' {
+			return fmt.Errorf("expected ',' between array elements near %q", inner[i:])
+		}
+		i++ // consume comma (trailing comma before closing ']' is allowed)
 	}
 	*dst = out
 	return nil
@@ -800,7 +967,9 @@ const configTemplateZH = `# stai 配置文件
 
 [global]
 # 界面语言与 AI 输出语言: zh-CN 或 en
-lang = "%s"
+lang = %q
+# diff 排除规则(锁文件、压缩产物等);设为 [] 可关闭默认排除
+# ignore_patterns = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "go.sum", "poetry.lock", "Gemfile.lock", "composer.lock", "*.min.js", "*.min.css"]
 
 [provider]
 # OpenAI 兼容 API 地址,例如 Ollama 默认 http://localhost:11434/v1
@@ -922,7 +1091,9 @@ const configTemplateEN = `# stai configuration file
 
 [global]
 # UI and AI output language: zh-CN or en
-lang = "%s"
+lang = %q
+# Diff exclude globs (lockfiles, minified bundles, etc.); set to [] to disable defaults
+# ignore_patterns = ["package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock", "go.sum", "poetry.lock", "Gemfile.lock", "composer.lock", "*.min.js", "*.min.css"]
 
 [provider]
 # OpenAI-compatible API endpoint, e.g. http://localhost:11434/v1 for Ollama
@@ -1038,12 +1209,50 @@ model = %q
 # path = "~/Library/Logs/stai.log"
 `
 
-// parseString handles "double-quoted strings" and 'single-quoted' strings.
+// parseString handles "double-quoted" (with standard escape sequences) and
+// 'single-quoted' (literal, no escaping) TOML strings. For backwards
+// compatibility with older configs that stored raw backslashes inside double
+// quotes (e.g. Windows paths like "C:\Users\x"), an unquoted escape failure
+// falls back to the raw inner content as long as there is no unescaped inner
+// double quote.
 func parseString(raw string) (string, error) {
 	if len(raw) >= 2 {
-		if (raw[0] == '"' && raw[len(raw)-1] == '"') || (raw[0] == '\'' && raw[len(raw)-1] == '\'') {
-			return raw[1 : len(raw)-1], nil
+		if raw[0] == '"' && raw[len(raw)-1] == '"' {
+			v, err := strconv.Unquote(raw)
+			if err == nil {
+				return v, nil
+			}
+			inner := raw[1 : len(raw)-1]
+			if !hasUnescapedDoubleQuote(inner) {
+				return inner, nil
+			}
+			return "", fmt.Errorf("invalid string %q: %w", raw, err)
+		}
+		if raw[0] == '\'' && raw[len(raw)-1] == '\'' {
+			inner := raw[1 : len(raw)-1]
+			if strings.ContainsRune(inner, '\'') {
+				return "", fmt.Errorf("invalid literal string %q", raw)
+			}
+			return inner, nil
 		}
 	}
 	return "", fmt.Errorf("unsupported value %q (use a quoted string)", raw)
+}
+
+func hasUnescapedDoubleQuote(s string) bool {
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if s[i] == '\\' {
+			escaped = true
+			continue
+		}
+		if s[i] == '"' {
+			return true
+		}
+	}
+	return false
 }

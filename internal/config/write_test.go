@@ -97,3 +97,25 @@ func TestWriteGlobalZH(t *testing.T) {
 		t.Errorf("zh-CN lang missing")
 	}
 }
+
+func TestWriteGlobalEscapesRoundTrip(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+
+	cfg := Default()
+	cfg.Global.Lang = "en"
+	cfg.Provider.BaseURL = "http://example.com/v1"
+	cfg.Provider.APIKey = `sk-"quoted"\slash`
+	cfg.Provider.Model = "gpt-4"
+
+	if err := WriteGlobal(cfg, "en"); err != nil {
+		t.Fatalf("WriteGlobal failed: %v", err)
+	}
+	loaded := Default()
+	if err := loadFile(&loaded, GlobalPath()); err != nil {
+		t.Fatalf("loadFile failed: %v", err)
+	}
+	if loaded.Provider.APIKey != cfg.Provider.APIKey {
+		t.Errorf("api_key roundtrip = %q, want %q", loaded.Provider.APIKey, cfg.Provider.APIKey)
+	}
+}

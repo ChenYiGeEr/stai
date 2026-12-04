@@ -81,10 +81,13 @@ func hookPrepareCommitMsg(msgFile, source string) {
 		return
 	}
 	setLangFromConfig(cfg)
-	logPath = cfg.Log.Path
+	setLogPath(cfg.Log.Path)
 	logf("hook prepare-commit-msg start (message empty)")
 
-	diff, err := git.StagedDiff()
+	diff, err := diffOrFallback(cfg.Global.IgnorePatterns,
+		func() ([]byte, error) { return git.StagedDiffDirExclude("", cfg.Global.IgnorePatterns) },
+		func() ([]byte, error) { return git.StagedDiff() },
+	)
 	if err != nil {
 		logf("hook prepare-commit-msg: %v", err)
 		actionNotifyErr(cfg.Notify.Title, fmt.Sprintf("stai: %v", err))
@@ -128,13 +131,13 @@ func hookPreCommit() int {
 		return 0
 	}
 	setLangFromConfig(cfg)
-	logPath = cfg.Log.Path
+	setLogPath(cfg.Log.Path)
 	logf("hook pre-commit start strict=%v", cfg.Review.Strict)
 	if !cfg.Review.Strict {
 		return 0 // advisory review happens on demand via "stai review"
 	}
 
-	diff, err := git.StagedDiff()
+	diff, err := git.StagedDiffDirExclude("", cfg.Global.IgnorePatterns)
 	if err != nil {
 		logf("hook pre-commit: %v (passing)", err)
 		fmt.Fprintf(os.Stderr, "stai: %v\n", err)
@@ -182,13 +185,13 @@ func hookPrePush() int {
 		return 0
 	}
 	setLangFromConfig(cfg)
-	logPath = cfg.Log.Path
+	setLogPath(cfg.Log.Path)
 	logf("hook pre-push start strict=%v base=%s", cfg.PrePush.Strict, cfg.PrePush.BaseRef)
 	if !cfg.PrePush.Strict {
 		return 0 // advisory branch review happens on demand via "stai review-branch"
 	}
 
-	diff, err := git.BranchDiffDir(".", cfg.PrePush.BaseRef)
+	diff, err := git.BranchDiffDirExclude(".", cfg.PrePush.BaseRef, cfg.Global.IgnorePatterns)
 	if err != nil {
 		logf("hook pre-push: %v (passing)", err)
 		fmt.Fprintf(os.Stderr, "stai: %v\n", err)

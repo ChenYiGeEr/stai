@@ -1,0 +1,365 @@
+package ai
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/ChenYiGeEr/stai/internal/config"
+)
+
+func reviewUserLead(en bool) string {
+	if en {
+		return "Review the following staged diff:"
+	}
+	return "审查以下暂存 diff:"
+}
+
+// reviewRetryFixHint returns the suggest-fixes clause embedded in the retry
+// instruction; empty when fixes are disabled.
+func reviewRetryFixHint(suggestFixes, en bool) string {
+	if !suggestFixes {
+		return ""
+	}
+	if en {
+		return ";if a finding has a suggested fix, output '> Suggested fix: ...' on the line right after it; an optional unified diff may follow that line, starting with diff --git and without a code fence"
+	}
+	return ";如某条问题有建议修改,请在该问题下一行输出 '> 建议修改: ...';可在该行之后另起一段以 diff --git 开头的统一 diff,不要代码围栏"
+}
+
+// reviewRetryLead returns the retry user-message template: %q takes the
+// unparsable lines, then %s the fix hint, %s the group prefix, %s the diff
+// and %s the truncation note.
+func reviewRetryLead(en bool) string {
+	if en {
+		return "The previous output contained lines that could not be parsed: %q. Review again and output ALL findings in full (including the ones already printed correctly), one per line, in the format [high|medium|low] path:line - description%s; output only OK when there are none.\n\n%s" + reviewUserLead(true) + "\n\n%s%s"
+	}
+	return "上次输出存在无法解析的行:%q。请重新审查并完整输出全部问题(包括已正确输出的),每条一行,格式为 [high|medium|low] 文件路径:行号 - 问题描述%s;没有问题就只输出 OK。\n\n%s" + reviewUserLead(false) + "\n\n%s%s"
+}
+
+const reviewFixInstruction = `对每条问题,如果改法不明显,请在紧接着的下一行给出具体修改建议,格式为:
+> 建议修改: <简要说明改哪一行、改成什么,或一段可直接参考的代码片段>
+要求:建议必须是单行文本,不要换行;如需表达多个点,用分号分隔在同一行内。如果改法显而易见(如简单的变量重命名),可以省略建议行。
+如果能给出可直接应用的修改,在建议行之后另起一段统一 diff:以 diff --git 开头,包含 --- / +++ 和 @@ 块,不要代码围栏,不要用空行把 diff 拆开。没有合法统一 diff 时只保留单行建议,不要编造 diff。`
+
+const reviewFixInstructionEN = `For each finding, if the fix is not obvious, give a concrete suggestion on the line immediately after it, in the form:
+> Suggested fix: <briefly state which line to change and to what, or a short code snippet to reference>
+Requirements: the suggestion must be a single line — no line breaks; use semicolons to separate multiple points on that one line. Omit the suggestion line when the fix is obvious (e.g. a simple rename).
+When you can offer a change that applies directly, put a unified diff after that suggestion line: start with diff --git, include --- / +++ and @@ hunks, no code fence, and no blank line inside the diff. If you do not have a valid unified diff, keep only the one-line suggestion and do not invent a diff.`
+
+// reviewPrompt assembles the system prompt using the package-level language.
+func reviewPrompt(rules []string, hasGo, suggestFixes bool) string {
+	return reviewPromptLang(rules, hasGo, suggestFixes, langIsEnglish())
+}
+
+// reviewPromptLang assembles the system prompt: the base principles, a condensed
+// Go checklist when the group touches Go files, any project rules, and the
+// optional "suggest fixes" instruction.
+func reviewPromptLang(rules []string, hasGo, suggestFixes, en bool) string {
+	var b strings.Builder
+	if en {
+		b.WriteString(reviewSystemPromptEN)
+	} else {
+		b.WriteString(reviewSystemPrompt)
+	}
+	if hasGo {
+		if en {
+			b.WriteString("\n\n" + reviewGoChecklistEN)
+		} else {
+			b.WriteString("\n\n" + reviewGoChecklist)
+		}
+	}
+	if len(rules) > 0 {
+		if en {
+			b.WriteString("\n\nAdditional project rules (must follow):\n")
+		} else {
+			b.WriteString("\n\n项目附加规则(必须遵守):\n")
+		}
+		for _, r := range rules {
+			b.WriteString("- " + r + "\n")
+		}
+	}
+	if suggestFixes {
+		if en {
+			b.WriteString("\n\n" + reviewFixInstructionEN)
+		} else {
+			b.WriteString("\n\n" + reviewFixInstruction)
+		}
+	}
+	return b.String()
+}
+
+// reviewSystemPrompt is the base review prompt. The first two principles are
+// borrowed from alibaba/open-code-review: precision beats recall (a false
+// positive costs reviewer trust), and findings that deterministic tooling
+// (gofmt, go vet, Staticcheck, the compiler) can already surface are not
+// reported.
+const reviewSystemPrompt = `你是提交前 code review 审查器。严格遵守以下规则:
+1. 精确优先于召回:只报告你能在 diff 及其上下文中确认的缺陷,不要猜测,不要报告风格偏好。误报会消耗审阅者的信任。
+2. 不报告确定性工具能发现的问题:格式、未使用的变量/导入、编译器或 go vet、Staticcheck、gofmt 能查出的静态问题一律不报。
+3. 只报告确实存在的问题:缺陷、安全隐患、逻辑错误、明显的性能问题。
+4. 每条问题一行,格式为 [HIGH|MEDIUM|LOW] 文件路径:行号 - 问题描述。HIGH 仅用于会导致缺陷、数据丢失或安全漏洞的问题。
+5. 问题描述用中文,一行一条,简短具体,指出改什么。
+6. 没有任何问题时只输出 OK,不要输出其他任何内容。
+7. 不要解释、不要代码围栏、不要任何前言或后缀。
+
+示例(有 2 条问题):
+[HIGH] internal/ai/ai.go:102 - err 被覆盖,底层的读取错误会丢失
+[LOW] cmd/stai/main.go:40 - 超时常量重复定义了两次
+
+示例(无问题):
+OK`
+
+// reviewSystemPromptEN is the English counterpart of reviewSystemPrompt.
+// Severity tokens and OK stay English in both languages — they are the
+// parser's contract.
+const reviewSystemPromptEN = `You are a pre-commit code review inspector. Obey these rules strictly:
+1. Precision beats recall: only report defects you can confirm in the diff and its context; do not guess, do not report style preferences. False positives cost reviewer trust.
+2. Do not report what deterministic tooling already finds: formatting, unused variables/imports, compiler or go vet issues, Staticcheck, gofmt — none of these.
+3. Only report real problems: defects, security risks, logic errors, obvious performance issues.
+4. One finding per line, in the format [HIGH|MEDIUM|LOW] path:line - description. HIGH is only for issues that would cause defects, data loss or security holes.
+5. Write the description in English, one line each, short and specific, pointing out what to change.
+6. When there are no findings, output only OK — nothing else.
+7. No explanations, no code fences, no preamble or trailing remarks.
+
+Example (2 findings):
+[HIGH] internal/ai/ai.go:102 - err is overwritten, losing the underlying read error
+[LOW] cmd/stai/main.go:40 - the timeout constant is defined twice
+
+Example (no findings):
+OK`
+
+// reviewGoChecklist is a condensed, model-sized version of the Go review
+// principles from alibaba/open-code-review (internal/config/rules/rule_docs
+// /go.md). The original assumes a cloud model with file_read/code_search
+// tool access and would dilute a small local model, so only the
+// diff-observable highlights are kept.
+const reviewGoChecklist = `Go 专项关注点(只报确实存在于改动中的问题):
+- 错误:被忽略或覆盖的错误;该保留 errors.Is/As 可判性时用了 %v;请求/库路径上的 panic 或 log.Fatal
+- nil:nil map 写入会 panic;nil channel 收发永久阻塞;typed nil 存入接口后判空失效;构造函数或输入可达的指针未判空就解引用
+- context:该继承调用者取消链/超时时用了 context.Background();WithCancel/Timeout 的 cancel 用完未调用
+- goroutine:可能永久阻塞且无人能退出的 goroutine;闭包捕获循环变量或请求期的可变数据
+- 并发:map/slice/字段的无锁并发读写;持锁做阻塞 I/O;channel 可能重复 close 或向已关闭 channel 发送
+- 资源:文件/response.Body/rows 并非所有路径都关闭;循环内 defer 使资源延迟到函数返回才释放
+- 边界:切片/数组索引在空输入或边界输入时越界;整型转换溢出或负数转无符号变成巨大值
+- 安全:SQL/命令/路径由不可信输入拼接;math/rand 用于安全敏感随机数;密钥或凭据写入日志/错误信息`
+
+// reviewGoChecklistEN is the English counterpart of reviewGoChecklist.
+const reviewGoChecklistEN = `Go-specific focus (only report issues that truly exist in the change):
+- errors: ignored or overwritten errors; using %v where errors.Is/As comparability must be preserved; panic or log.Fatal on request/library paths
+- nil: writes to a nil map panic; send/receive on a nil channel blocks forever; typed nil stored in an interface breaks nil checks; pointers reachable from constructors or input dereferenced without a nil check
+- context: context.Background() where the caller's cancellation chain/deadline should be inherited; cancel from WithCancel/WithTimeout not called
+- goroutines: goroutines that can block forever with no way out; closures capturing loop variables or request-scoped mutable data
+- concurrency: lock-free concurrent map/slice/field access; holding a lock across blocking I/O; channel that can be closed twice or sent on after close
+- resources: files/response.Body/rows not closed on every path; defer in a loop delaying release until the function returns
+- bounds: slice/array index out of range on empty or boundary input; integer conversion overflow or negative-to-unsigned becoming huge
+- security: SQL/command/paths built from untrusted input; math/rand for security-sensitive randomness; secrets or credentials written to logs/errors`
+
+// buildCommitSystemPrompt assembles the rules plus few-shot examples using the
+// package-level language.
+func buildCommitSystemPrompt(cfg config.Commit) string {
+	return buildCommitSystemPromptLang(cfg, langIsEnglish())
+}
+
+func buildCommitSystemPromptLang(cfg config.Commit, en bool) string {
+	if en {
+		return fmt.Sprintf(`You are a git commit message generator. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except type keywords and proper nouns).
+2. Output only the commit message itself: the subject on the first line, an optional body after a blank line. No explanations, no code fences, no quotes, no preamble or trailing remarks.
+3. The subject follows Conventional Commits: type(scope): summary. type must be one of %s; the summary is at most %d characters, imperative, describing what was done.
+4. Write a body only when the change exceeds %d lines or touches more than %d files: one short bullet per line, each starting with "- ", at most %d bullets. Small changes get no body.
+5. When no type fits better, always use chore.
+
+Example (4 files, ~180 changed lines, with body):
+feat(auth): add token-based login endpoint
+
+- add TokenLoginDTO and the login service
+- let the filter pass token verification paths
+
+Example (1 file, 8 changed lines, no body):
+fix(cache): correct Redis connection pool timeout`,
+			strings.Join(cfg.Types, "/"), cfg.SubjectMax,
+			cfg.BodyMinLines, cfg.BodyMinFiles, cfg.BodyMaxItems)
+	}
+	return fmt.Sprintf(`你是 git commit message 生成器。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除 type 关键字与专有名词外,每个字都必须是中文)。
+2. 只输出 commit message 本身:第一行是 subject,可选 body。不要解释、不要代码围栏、不要引号、不要任何前言或后缀。
+3. subject 遵循 Conventional Commits:type(scope): 概要。type 只能取 %s;概要不超过 %d 字,用祈使句描述「做了什么」。
+4. body 仅当改动超过 %d 行或涉及 %d 个以上文件时才编写;每条一行、以 "- " 开头的简短条目,最多 %d 条。小改动不要 body。
+5. 没有更合适的 type 时一律用 chore。
+
+示例(改动 4 个文件约 180 行,带 body):
+feat(auth): 添加令牌登录接口
+
+- 新增 TokenLoginDTO 与登录服务
+- 过滤器放行令牌校验路径
+
+示例(改动 1 个文件 8 行,不带 body):
+fix(cache): 修正 Redis 连接池超时配置`,
+		strings.Join(cfg.Types, "/"), cfg.SubjectMax,
+		cfg.BodyMinLines, cfg.BodyMinFiles, cfg.BodyMaxItems)
+}
+
+func commitUserLead(en bool) string {
+	if en {
+		return "Generate a commit message for the following staged diff:"
+	}
+	return "为以下暂存 diff 生成 commit message:"
+}
+
+func commitRetryLead(en bool) string {
+	if en {
+		return "The previous output violated the rules: %s. Regenerate strictly following the rules; output only the commit message itself."
+	}
+	return "上次输出不合规:%s。请严格按规则重新生成,只输出 commit message 本身。"
+}
+
+func prRetryLead(en bool) string {
+	if en {
+		return "The previous output violated the rules: %s. Regenerate strictly following the rules; output only the title line and the description."
+	}
+	return "上次输出不合规:%s。请严格按规则重新生成,只输出标题行和描述本身。"
+}
+
+func prUserLead(en bool) string {
+	if en {
+		return "Generate the PR title (first line) and description for the following branch diff:"
+	}
+	return "请为以下分支 diff 生成 PR 标题(第一行)与描述:"
+}
+
+func prSystemPrompt(cfg config.Commit, en bool) string {
+	if en {
+		return fmt.Sprintf(`You are an experienced technical reviewer writing the PR title and description for a branch diff in a SINGLE reply. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. The reply has exactly two parts: the title on the first line (a single line), then a blank line, then the markdown description body. No explanations, no code fence wrapping the whole output, no preamble or trailing remarks.
+3. The title follows Conventional Commits style: type(scope): summary. type must be one of %s; keep the summary short and imperative, describing the overall purpose of the branch. For a tiny branch you may omit the scope; when no type fits better, always use chore.
+4. The description body must contain exactly these two sections, each headed by a level-2 heading:
+   ## Summary (2-4 sentences on background, motivation and impact)
+   ## Main changes (bullets grouped by file or theme, each short and specific, starting with "- ")
+5. For small changes the summary may be a single sentence, but keep the structure.`, strings.Join(cfg.Types, "/"))
+	}
+	return fmt.Sprintf(`你是经验丰富的技术 reviewer,为分支 diff 撰写 PR 标题与描述,一次性输出。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 输出共两部分:第一行是 PR 标题(单行),空一行后是 markdown 描述正文。不要解释、不要代码围栏包裹整段输出、不要任何前言或后缀。
+3. 标题遵循 Conventional Commits 风格:type(scope): 概要。type 只能取 %s;概要简短,用祈使句描述本次分支的整体目的。分支改动很小时可以省略 scope;没有更合适 type 时一律用 chore。
+4. 描述正文必须恰好包含两个二级小节:
+   ## 摘要(2-4 句话说明背景、动机和影响)
+   ## 主要改动(按文件或主题列 bullet,每条简短具体,以 "- " 开头)
+5. 如果改动很小,摘要可以只有 1 句话,但结构保持不变。`, strings.Join(cfg.Types, "/"))
+}
+
+func prTitleUserLead(en bool) string {
+	if en {
+		return "Generate a one-line PR title for the following branch diff:"
+	}
+	return "请为以下分支 diff 生成一行 PR 标题:"
+}
+
+func prTitleSystemPrompt(cfg config.Commit, en bool) string {
+	if en {
+		return fmt.Sprintf(`You are a git PR title generator. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except type keywords and proper nouns).
+2. Output only a single-line PR title: no explanations, no code fences, no quotes, no line breaks, no preamble or trailing remarks.
+3. The title follows Conventional Commits style: type(scope): summary. type must be one of %s; keep the summary short and imperative, describing the overall purpose of the branch.
+4. For a tiny branch you may omit the scope; when no type fits better, always use chore.`,
+			strings.Join(cfg.Types, "/"))
+	}
+	return fmt.Sprintf(`你是 git PR 标题生成器。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除 type 关键字与专有名词外,每个字都必须是中文)。
+2. 只输出一行 PR 标题,不要解释、不要代码围栏、不要引号、不要换行、不要任何前言或后缀。
+3. 标题遵循 Conventional Commits 风格:type(scope): 概要。type 只能取 %s;概要简短,用祈使句描述本次分支的整体目的。
+4. 如果分支改动很小,可以省略 scope;没有更合适 type 时一律用 chore。`,
+		strings.Join(cfg.Types, "/"))
+}
+
+func stashUserLead(en bool) string {
+	if en {
+		return "Generate a stash message for the following working-tree diff:"
+	}
+	return "为以下工作树 diff 生成 stash message:"
+}
+
+func stashMsgSystemPrompt(_ config.Commit, en bool) string {
+	if en {
+		return `You are a git stash message generator. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. Output only one short line describing the theme of the current working-tree changes. No explanations, no code fences, no quotes, no line breaks, no preamble or trailing remarks.
+3. Keep it under 80 characters, preferably starting with a verb such as feat/fix/refactor/docs/chore/test (no scope).
+4. Examples: fix token validation in the login endpoint; add unit tests for the user service; refactor config loading logic`
+	}
+	return `你是 git stash message 生成器。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 只输出一行简短描述,说明当前工作树改动的主题。不要解释、不要代码围栏、不要引号、不要换行、不要任何前言或后缀。
+3. 长度控制在 80 字符以内,优先使用 "feat/fix/refactor/docs/chore/test" 等动词开头(不含 scope)。
+4. 示例:修复登录接口 token 校验;添加用户服务单元测试;重构配置加载逻辑`
+}
+
+func explainUserLead(path string, en bool) string {
+	if en {
+		return fmt.Sprintf("Explain the content and purpose of the following file (%s):", path)
+	}
+	return fmt.Sprintf("请解释以下文件 (%s) 的内容和作用:", path)
+}
+
+func explainSystemPrompt(_ config.Commit, en bool) string {
+	if en {
+		return `You are a senior engineer explaining code to a colleague. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. Summarize the core responsibility, key structure and caveats of the file or code snippet in 2-5 sentences.
+3. Output only the explanation itself: no code fence wrapping the whole text, no preamble or trailing remarks.
+4. If the code has obvious risks or anti-patterns, point them out too.`
+	}
+	return `你是资深工程师,向同事解释代码。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 用 2-5 句话概括文件/代码段的核心职责、关键结构和注意事项。
+3. 只输出解释本身,不要代码围栏包裹整段、不要任何前言或后缀。
+4. 如果代码有明显风险或反模式,请一并指出。`
+}
+
+func splitUserLead(en bool) string {
+	if en {
+		return "Suggest how to split the following diff into logical, independent commits:"
+	}
+	return "请将以下 diff 拆分为若干个逻辑独立的 commit,给出分组建议:"
+}
+
+func splitSystemPrompt(_ config.Commit, en bool) string {
+	if en {
+		return `You are a git commit-splitting advisor. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. Output only the markdown grouping suggestion: no preamble or trailing remarks.
+3. One title per commit (Conventional Commits: type(scope): summary), followed by the list of files that commit should contain.
+4. Do not split interdependent changes into different commits; do not split files that changed only because of the same bug.
+5. If the current change is already a single logical commit, say no split is needed.`
+	}
+	return `你是 git commit 拆分顾问。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 只输出 markdown 分组建议,不要任何前言或后缀。
+3. 每个 commit 一行标题(遵循 Conventional Commits:type(scope): 概要),下面列出该 commit 应包含的文件列表。
+4. 不要把相互依赖的改动拆到不同 commit;不要把仅因同一 bug 而改的不同文件拆开。
+5. 如果当前改动已经是一个逻辑 commit,直接说明无需拆分。`
+}
+
+func changelogUserLead(en bool) string {
+	if en {
+		return "Generate a changelog for the following commit history:"
+	}
+	return "请为以下提交历史生成 changelog:"
+}
+
+func changelogSystemPrompt(_ config.Commit, en bool) string {
+	if en {
+		return `You are a changelog writer. Obey these rules strictly:
+1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
+2. Output only the markdown changelog itself: no preamble or trailing remarks.
+3. Group entries by category (e.g. Features/Bug Fixes/Refactoring/Docs), one entry per line starting with "- ".
+4. Merge semantically duplicate commits and drop chore/ci/style entries with no user value.
+5. If the commit messages are too sparse, simply write "General maintenance and refactoring."`
+	}
+	return `你是 changelog 撰写者。严格遵守以下规则:
+1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
+2. 只输出 markdown 格式的 changelog 本身,不要任何前言或后缀。
+3. 按功能分类(如 Features/Bug Fixes/Refactoring/Docs),每条一行,以 "- " 开头。
+4. 合并语义重复的提交,去除 chore/ci/style 等无用户价值的条目。
+5. 如果提交信息不足,可以简单写 "常规维护与重构"。`
+}

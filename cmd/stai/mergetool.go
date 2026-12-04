@@ -10,7 +10,6 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/ChenYiGeEr/stai/internal/ai"
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 	"github.com/ChenYiGeEr/stai/internal/mergetool"
 )
@@ -68,10 +67,7 @@ func runMergetool(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	cfg := loadConfig()
 	logf("mergetool start merged=%s model=%s", *merged, cfg.Provider.Model)
 
-	client := ai.NewClient(cfg.Provider.BaseURL, cfg.Provider.APIKey, cfg.Provider.Model,
-		time.Duration(cfg.Provider.TimeoutSec)*time.Second)
-	client.Temperature = cfg.Provider.Temperature
-	client.Logf = logf
+	client := newAIClient(cfg)
 	timeout := time.Duration(cfg.Provider.TimeoutSec) * time.Second
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

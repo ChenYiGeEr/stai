@@ -281,3 +281,32 @@ func TestReviewCacheSkipsOverlongLine(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadReviewCacheManyEntries(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := exec.Command("git", "-C", dir, "init").Output(); err != nil {
+		t.Fatalf("git init: %v", err)
+	}
+	path := filepath.Join(dir, "cache.jsonl")
+
+	const count = 60
+	now := time.Now()
+	entries := make([]reviewCacheEntry, count)
+	for i := range entries {
+		entries[i] = reviewCacheEntry{
+			Key:       fmt.Sprintf("k-%03d", i),
+			Findings:  []Finding{{Severity: "low", Location: "a.go:1", Message: "msg"}},
+			Timestamp: now,
+		}
+	}
+	if err := SaveReviewCache(path, entries, dir); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	loaded, err := LoadReviewCache(path, dir)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if len(loaded) != count {
+		t.Fatalf("loaded %d entries, want %d", len(loaded), count)
+	}
+}

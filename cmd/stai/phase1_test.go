@@ -1,0 +1,188 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/ChenYiGeEr/stai/internal/config"
+	"github.com/ChenYiGeEr/stai/internal/git"
+)
+
+func TestMCPReviewDiffLoadsTargetRepoConfig(t *testing.T) {
+	home := isolateHome(t)
+	_ = home
+
+	// Create two distinct git repos; repoB defines a repo-specific review rule.
+	repoA := initRepo(t)
+	repoB := initRepo(t)
+	writeRepoFile(t, repoB, ".stai.toml", "[review]\nrules = [\"MUST_CHECK_REPO_B_RULE\"]\n")
+	writeRepoFile(t, repoB, "main.go", "package main\nfunc main() {}\n")
+	gitRunDir(t, repoB, "add", "main.go")
+
+	var mu sync.Mutex
+	var gotPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		for _, m := range req.Messages {
+			gotPrompt += m.Content + "\n"
+		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{
+				"role":    "assistant",
+				"content": "OK",
+			}}},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("STAI_BASE_URL", srv.URL)
+
+	// Start MCP with CWD inside repoA, then call review_diff targeting repoB.
+	chdir(t, repoA)
+	startupCfg := loadConfig()
+
+	var out bytes.Buffer
+	w := bufio.NewWriter(&out)
+	req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"review_diff","arguments":{"repo_dir":` +
+		mustJSONString(t, repoB) + `}}}`
+	if err := handleMCPLine(startupCfg, context.Background(), w, req); err != nil {
+		t.Fatalf("handleMCPLine: %v", err)
+	}
+
+	mu.Lock()
+	prompt := gotPrompt
+	mu.Unlock()
+	if !strings.Contains(prompt, "MUST_CHECK_REPO_B_RULE") {
+		t.Fatalf("MCP review_diff did not load repo_dir's .stai.toml; prompt was:\n%s", prompt)
+	}
+}
+
+func TestReviewExcludesDefaultLockfilesAndLoadsTargetRepoConfig(t *testing.T) {
+	isolateHome(t)
+
+	repoA := initRepo(t)
+	repoB := initRepo(t)
+	writeRepoFile(t, repoB, ".stai.toml", "[review]\nrules = [\"TARGET_REPO_RULE_XYZ\"]\n")
+	writeRepoFile(t, repoB, "main.go", "package main\nfunc main() {}\n")
+	writeRepoFile(t, repoB, "go.sum", "example.com/mod v1.0.0 h1:abc\n")
+	gitRunDir(t, repoB, "add", "main.go", "go.sum")
+
+	var mu sync.Mutex
+	var gotPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Role    string `json:"role"`
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		for _, m := range req.Messages {
+			gotPrompt += m.Content + "\n"
+		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{
+				"role":    "assistant",
+				"content": "OK",
+			}}},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("STAI_BASE_URL", srv.URL)
+
+	// Run from repoA targeting repoB via positional argument.
+	chdir(t, repoA)
+	notes := captureNotes(t)
+	code := runExit(func() { cmdReview([]string{"-no-color", "-no-cache", repoB}) })
+	if code != 0 {
+		t.Fatalf("cmdReview exited %d, want 0", code)
+	}
+	_ = notes
+
+	mu.Lock()
+	prompt := gotPrompt
+	mu.Unlock()
+	if !strings.Contains(prompt, "TARGET_REPO_RULE_XYZ") {
+		t.Errorf("cmdReview did not load target repo .stai.toml; prompt:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "main.go") {
+		t.Errorf("cmdReview diff missing main.go; prompt:\n%s", prompt)
+	}
+	if strings.Contains(prompt, "go.sum") {
+		t.Errorf("cmdReview should have excluded go.sum from diff; prompt:\n%s", prompt)
+	}
+}
+
+func TestDiffOrFallbackLockfileOnly(t *testing.T) {
+	repo := initRepo(t)
+	writeRepoFile(t, repo, "go.sum", "example.com/mod v1.0.0 h1:abc\n")
+	gitRunDir(t, repo, "add", "go.sum")
+
+	exclude := config.Default().Global.IgnorePatterns
+	filtered, err := git.StagedDiffDirExclude(repo, exclude)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bytes.TrimSpace(filtered)) != 0 {
+		t.Fatalf("expected filtered diff to be empty for go.sum-only commit, got:\n%s", filtered)
+	}
+
+	got, err := diffOrFallback(exclude,
+		func() ([]byte, error) { return git.StagedDiffDirExclude(repo, exclude) },
+		func() ([]byte, error) { return git.StagedDiffDir(repo) },
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(got, []byte("go.sum")) {
+		t.Fatalf("diffOrFallback should fall back to unfiltered diff on lockfile-only commit, got:\n%s", got)
+	}
+
+	// Verify ignored-only repo does not error in cmdReview JSON mode and returns empty findings.
+	isolateHome(t)
+	t.Setenv("STAI_BASE_URL", "http://127.0.0.1:1") // must NOT be called
+	chdir(t, repo)
+	outFile := filepath.Join(t.TempDir(), "out.json")
+	code := runExit(func() { cmdReview([]string{"-format", "json", "-output", outFile, repo}) })
+	if code != 0 {
+		t.Fatalf("cmdReview on ignored-only diff exited %d, want 0", code)
+	}
+	raw, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed reviewJSONOutput
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal json output: %v\n%s", err, raw)
+	}
+	if !parsed.Complete || len(parsed.Findings) != 0 {
+		t.Fatalf("unexpected ignored-only review output: %+v", parsed)
+	}
+}
+
+func mustJSONString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
