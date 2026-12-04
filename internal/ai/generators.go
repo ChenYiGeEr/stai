@@ -11,6 +11,18 @@ import (
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
+// truncateForPrompt enforces a byte budget on repository text sent to the
+// model and returns the (possibly truncated) text plus an optional length note.
+func (c *Client) truncateForPrompt(body string, maxChars int, logLabel, noteSubject string) (string, string) {
+	if maxChars > 0 && len(body) > maxChars {
+		if c.Logf != nil && logLabel != "" {
+			c.Logf("%s truncated: %d -> %d chars", logLabel, len(body), maxChars)
+		}
+		return truncateUTF8(body, maxChars), fmt.Sprintf("\n(Note: the %s was truncated for length.)", noteSubject)
+	}
+	return body, ""
+}
+
 // GenerateCommit asks the model for a commit message for the given diff and
 // normalizes the reply (models love wrapping output in code fences). A reply
 // that violates the rules is sent back in the same conversation with the
@@ -18,12 +30,7 @@ import (
 // is returned so the caller can tell the user instead of using a bad message.
 func (c *Client) GenerateCommit(ctx context.Context, cfg config.Commit, diff []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(diff)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the diff was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(diff), cfg.MaxDiffChars, "commit diff", "diff")
 
 	files, changedLines := diffStats(diff)
 	messages := []chatMessage{
@@ -73,15 +80,7 @@ func (c *Client) GeneratePR(ctx context.Context, cfg config.Commit, diff []byte)
 func (c *Client) GeneratePRWithTemplate(ctx context.Context, cfg config.Commit, diff []byte, template string) (title, body string, err error) {
 	en := c.isEnglish()
 	template = strings.TrimSpace(template)
-	diffBody := string(diff)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(diffBody) > cfg.MaxDiffChars {
-		if c.Logf != nil {
-			c.Logf("pr diff truncated: %d -> %d chars", len(diffBody), cfg.MaxDiffChars)
-		}
-		diffBody = truncateUTF8(diffBody, cfg.MaxDiffChars)
-		truncated = "\n(Note: the diff was truncated for length.)"
-	}
+	diffBody, truncated := c.truncateForPrompt(string(diff), cfg.MaxDiffChars, "pr diff", "diff")
 	files, changedLines := diffStats(diff)
 	var userContent string
 	if template != "" {
@@ -181,17 +180,12 @@ func prPartReason(kind string, en bool) string {
 // describing the working tree diff.
 func (c *Client) GenerateStashMsg(ctx context.Context, cfg config.Commit, diff []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(diff)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the diff was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(diff), cfg.MaxDiffChars, "stash diff", "diff")
 	files, changedLines := diffStats(diff)
 	messages := []chatMessage{
 		{Role: "system", Content: stashMsgSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), stashUserLead(en), body, truncated)},
+			diffStatsLine(files, changedLines, en), stashUserLead(en), wrapUntrustedData("diff", body), truncated)},
 	}
 	raw, err := c.chat(ctx, messages, nil)
 	if err != nil {
@@ -210,20 +204,12 @@ func (c *Client) GenerateStashMsg(ctx context.Context, cfg config.Commit, diff [
 // branch, not just the next commit).
 func (c *Client) GeneratePRTitle(ctx context.Context, cfg config.Commit, diff []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(diff)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		if c.Logf != nil {
-			c.Logf("pr-title diff truncated: %d -> %d chars", len(body), cfg.MaxDiffChars)
-		}
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the diff was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(diff), cfg.MaxDiffChars, "pr-title diff", "diff")
 	files, changedLines := diffStats(diff)
 	messages := []chatMessage{
 		{Role: "system", Content: prTitleSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), prTitleUserLead(en), body, truncated)},
+			diffStatsLine(files, changedLines, en), prTitleUserLead(en), wrapUntrustedData("diff", body), truncated)},
 	}
 	raw, err := c.chat(ctx, messages, nil)
 	if err != nil {
@@ -241,12 +227,7 @@ func (c *Client) GeneratePRTitle(ctx context.Context, cfg config.Commit, diff []
 // rigidly validated.
 func (c *Client) GenerateExplanation(ctx context.Context, cfg config.Commit, path string, content []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(content)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the content was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(content), cfg.MaxDiffChars, "explain content", "content")
 	messages := []chatMessage{
 		{Role: "system", Content: explainSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainUserLead(path, en), wrapUntrustedData("file", body), truncated)},
@@ -262,17 +243,12 @@ func (c *Client) GenerateExplanation(ctx context.Context, cfg config.Commit, pat
 // It returns a markdown description of the proposed groups.
 func (c *Client) GenerateSplitSuggestion(ctx context.Context, cfg config.Commit, diff []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(diff)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the diff was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(diff), cfg.MaxDiffChars, "split diff", "diff")
 	files, changedLines := diffStats(diff)
 	messages := []chatMessage{
 		{Role: "system", Content: splitSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), splitUserLead(en), body, truncated)},
+			diffStatsLine(files, changedLines, en), splitUserLead(en), wrapUntrustedData("diff", body), truncated)},
 	}
 	raw, err := c.chatText(ctx, messages)
 	if err != nil {
@@ -285,14 +261,10 @@ func (c *Client) GenerateSplitSuggestion(ctx context.Context, cfg config.Commit,
 // git log/diff summary. The caller builds the input from git log and tags.
 func (c *Client) GenerateChangelog(ctx context.Context, cfg config.Commit, input string) (string, error) {
 	en := c.isEnglish()
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(input) > cfg.MaxDiffChars {
-		input = truncateUTF8(input, cfg.MaxDiffChars)
-		truncated = "\n(Note: the input was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(input, cfg.MaxDiffChars, "changelog input", "input")
 	messages := []chatMessage{
 		{Role: "system", Content: changelogSystemPrompt(cfg, en)},
-		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", changelogUserLead(en), input, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", changelogUserLead(en), wrapUntrustedData("log", body), truncated)},
 	}
 	raw, err := c.chatText(ctx, messages)
 	if err != nil {
@@ -304,12 +276,7 @@ func (c *Client) GenerateChangelog(ctx context.Context, cfg config.Commit, input
 // GenerateCommitExplanation explains a single historical commit (metadata + diff).
 func (c *Client) GenerateCommitExplanation(ctx context.Context, cfg config.Commit, rev string, commitShow []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(commitShow)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the commit diff was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(commitShow), cfg.MaxDiffChars, "commit diff", "commit diff")
 	messages := []chatMessage{
 		{Role: "system", Content: explainCommitSystemPrompt(en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainCommitUserLead(rev, en), wrapUntrustedData("commit", body), truncated)},
@@ -324,12 +291,7 @@ func (c *Client) GenerateCommitExplanation(ctx context.Context, cfg config.Commi
 // GenerateWhyExplanation summarizes `git log -L` history for a file line range.
 func (c *Client) GenerateWhyExplanation(ctx context.Context, cfg config.Commit, target string, history []byte) (string, error) {
 	en := c.isEnglish()
-	body := string(history)
-	truncated := ""
-	if cfg.MaxDiffChars > 0 && len(body) > cfg.MaxDiffChars {
-		body = truncateUTF8(body, cfg.MaxDiffChars)
-		truncated = "\n(Note: the git history was truncated for length.)"
-	}
+	body, truncated := c.truncateForPrompt(string(history), cfg.MaxDiffChars, "git history", "git history")
 	messages := []chatMessage{
 		{Role: "system", Content: whySystemPrompt(en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", whyUserLead(target, en), wrapUntrustedData("history", body), truncated)},

@@ -6,9 +6,8 @@ set -euo pipefail
 # back to `go install` when no matching binary is available or --from-source
 # is passed. Safe to re-run.
 
-VERSION="${STAI_VERSION:-v0.1.0}"
+DEFAULT_VERSION="v0.1.0"
 REPO="github.com/ChenYiGeEr/stai"
-RELEASE_BASE="https://github.com/ChenYiGeEr/stai/releases/download/${VERSION}"
 
 DRY_RUN=false
 FROM_SOURCE=false
@@ -22,7 +21,7 @@ for arg in "$@"; do
       ;;
     -h|--help)
       echo "Usage: ./install.sh [--dry-run|-n] [--from-source]"
-      echo "Env:   STAI_VERSION=v0.1.0 (default)"
+      echo "Env:   STAI_VERSION=vX.Y.Z (default: latest GitHub release, fallback ${DEFAULT_VERSION})"
       exit 0
       ;;
     *)
@@ -31,6 +30,27 @@ for arg in "$@"; do
       ;;
   esac
 done
+
+resolve_latest_version() {
+  if [ -n "${STAI_VERSION:-}" ]; then
+    echo "$STAI_VERSION"
+    return 0
+  fi
+  if $DRY_RUN || ! command -v curl >/dev/null 2>&1; then
+    echo "$DEFAULT_VERSION"
+    return 0
+  fi
+  local tag=""
+  tag="$(curl -fsSL --max-time 5 "https://api.github.com/repos/ChenYiGeEr/stai/releases/latest" 2>/dev/null \
+    | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n1 || true)"
+  case "$tag" in
+    v[0-9]*) echo "$tag" ;;
+    *)       echo "$DEFAULT_VERSION" ;;
+  esac
+}
+
+VERSION="$(resolve_latest_version)"
+RELEASE_BASE="https://github.com/ChenYiGeEr/stai/releases/download/${VERSION}"
 
 # Colors (only when stdout is a terminal)
 RED=''

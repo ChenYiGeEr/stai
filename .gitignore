@@ -32,4 +32,5 @@ go.work.sum
 .env.*
 !.env.example
 
-.agents
+.agents/
+.codegraph/

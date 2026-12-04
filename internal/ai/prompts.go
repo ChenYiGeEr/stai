@@ -362,10 +362,6 @@ func prUserLead(en bool) string {
 	return "请为以下分支 diff 生成 PR 标题(第一行)与描述:"
 }
 
-func prSystemPrompt(cfg config.Commit, en bool) string {
-	return prSystemPromptWithTemplate(cfg, "", en)
-}
-
 func prSystemPromptWithTemplate(cfg config.Commit, template string, en bool) string {
 	if strings.TrimSpace(template) != "" {
 		if en {
@@ -421,14 +417,14 @@ func prTitleSystemPrompt(cfg config.Commit, en bool) string {
 1. The output language must be English (hard requirement: every word must be English except type keywords and proper nouns).
 2. Output only a single-line PR title: no explanations, no code fences, no quotes, no line breaks, no preamble or trailing remarks.
 3. The title follows Conventional Commits style: type(scope): summary. type must be one of %s; keep the summary short and imperative, describing the overall purpose of the branch.
-4. For a tiny branch you may omit the scope; when no type fits better, always use chore.`,
+4. For a tiny branch you may omit the scope; when no type fits better, always use chore.`+untrustedDataRule(true),
 			strings.Join(cfg.Types, "/"))
 	}
 	return fmt.Sprintf(`你是 git PR 标题生成器。严格遵守以下规则:
 1. 输出语言必须是中文(硬性要求,除 type 关键字与专有名词外,每个字都必须是中文)。
 2. 只输出一行 PR 标题,不要解释、不要代码围栏、不要引号、不要换行、不要任何前言或后缀。
 3. 标题遵循 Conventional Commits 风格:type(scope): 概要。type 只能取 %s;概要简短,用祈使句描述本次分支的整体目的。
-4. 如果分支改动很小,可以省略 scope;没有更合适 type 时一律用 chore。`,
+4. 如果分支改动很小,可以省略 scope;没有更合适 type 时一律用 chore。`+untrustedDataRule(false),
 		strings.Join(cfg.Types, "/"))
 }
 
@@ -445,13 +441,13 @@ func stashMsgSystemPrompt(_ config.Commit, en bool) string {
 1. The output language must be English (hard requirement: every word must be English except proper nouns and code identifiers).
 2. Output only one short line describing the theme of the current working-tree changes. No explanations, no code fences, no quotes, no line breaks, no preamble or trailing remarks.
 3. Keep it under 80 characters, preferably starting with a verb such as feat/fix/refactor/docs/chore/test (no scope).
-4. Examples: fix token validation in the login endpoint; add unit tests for the user service; refactor config loading logic`
+4. Examples: fix token validation in the login endpoint; add unit tests for the user service; refactor config loading logic` + untrustedDataRule(true)
 	}
 	return `你是 git stash message 生成器。严格遵守以下规则:
 1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
 2. 只输出一行简短描述,说明当前工作树改动的主题。不要解释、不要代码围栏、不要引号、不要换行、不要任何前言或后缀。
 3. 长度控制在 80 字符以内,优先使用 "feat/fix/refactor/docs/chore/test" 等动词开头(不含 scope)。
-4. 示例:修复登录接口 token 校验;添加用户服务单元测试;重构配置加载逻辑`
+4. 示例:修复登录接口 token 校验;添加用户服务单元测试;重构配置加载逻辑` + untrustedDataRule(false)
 }
 
 func explainUserLead(path string, en bool) string {
@@ -490,14 +486,14 @@ func splitSystemPrompt(_ config.Commit, en bool) string {
 2. Output only the markdown grouping suggestion: no preamble or trailing remarks.
 3. One title per commit (Conventional Commits: type(scope): summary), followed by the list of files that commit should contain.
 4. Do not split interdependent changes into different commits; do not split files that changed only because of the same bug.
-5. If the current change is already a single logical commit, say no split is needed.`
+5. If the current change is already a single logical commit, say no split is needed.` + untrustedDataRule(true)
 	}
 	return `你是 git commit 拆分顾问。严格遵守以下规则:
 1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
 2. 只输出 markdown 分组建议,不要任何前言或后缀。
 3. 每个 commit 一行标题(遵循 Conventional Commits:type(scope): 概要),下面列出该 commit 应包含的文件列表。
 4. 不要把相互依赖的改动拆到不同 commit;不要把仅因同一 bug 而改的不同文件拆开。
-5. 如果当前改动已经是一个逻辑 commit,直接说明无需拆分。`
+5. 如果当前改动已经是一个逻辑 commit,直接说明无需拆分。` + untrustedDataRule(false)
 }
 
 func changelogUserLead(en bool) string {
@@ -514,14 +510,14 @@ func changelogSystemPrompt(_ config.Commit, en bool) string {
 2. Output only the markdown changelog itself: no preamble or trailing remarks.
 3. Group entries by category (e.g. Features/Bug Fixes/Refactoring/Docs), one entry per line starting with "- ".
 4. Merge semantically duplicate commits and drop chore/ci/style entries with no user value.
-5. If the commit messages are too sparse, simply write "General maintenance and refactoring."`
+5. If the commit messages are too sparse, simply write "General maintenance and refactoring."` + untrustedDataRule(true)
 	}
 	return `你是 changelog 撰写者。严格遵守以下规则:
 1. 输出语言必须是中文(硬性要求,除专有名词与代码标识符外,每个字都必须是中文)。
 2. 只输出 markdown 格式的 changelog 本身,不要任何前言或后缀。
 3. 按功能分类(如 Features/Bug Fixes/Refactoring/Docs),每条一行,以 "- " 开头。
 4. 合并语义重复的提交,去除 chore/ci/style 等无用户价值的条目。
-5. 如果提交信息不足,可以简单写 "常规维护与重构"。`
+5. 如果提交信息不足,可以简单写 "常规维护与重构"。` + untrustedDataRule(false)
 }
 
 func explainCommitUserLead(rev string, en bool) string {

@@ -68,8 +68,12 @@ func FindPRTemplate(repoDir, explicitPath string) (relPath string, content strin
 		if rerr != nil {
 			return "", "", rerr
 		}
-		for len(data) > 0 && !utf8.Valid(data) {
+		// LimitReader may split at most one trailing multi-byte UTF-8 rune (<= 3 bytes).
+		for i := 0; i < 3 && len(data) > 0 && !utf8.Valid(data); i++ {
 			data = data[:len(data)-1]
+		}
+		if !utf8.Valid(data) {
+			return "", "", fmt.Errorf("pr template %q is not valid UTF-8 text", candidate)
 		}
 		text := strings.TrimSpace(string(data))
 		if text == "" {

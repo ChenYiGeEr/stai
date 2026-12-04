@@ -47,7 +47,12 @@ func cmdDoctor(args []string) {
 
 	// Env overrides
 	var envs []string
-	for _, k := range []string{"STAI_LANG", "STAI_BASE_URL", "STAI_API_KEY", "STAI_MODEL"} {
+	for _, k := range []string{
+		"STAI_LANG", "STAI_BASE_URL", "STAI_API_KEY", "STAI_MODEL",
+		"STAI_REDACT_SECRETS", "STAI_REVIEW_DETERMINISTIC", "STAI_REVIEW_SEED",
+		"STAI_REVIEW_CACHE", "STAI_NO_CACHE", "STAI_REVIEW_VALIDATE_LOCATIONS",
+		"STAI_REVIEW_BUNDLE", "STAI_DISABLE",
+	} {
 		if os.Getenv(k) != "" {
 			envs = append(envs, k)
 		}

@@ -35,7 +35,7 @@ var zhCN = map[string]string{
 	"usage_cmd_mergetool":     "逐个文本冲突块给出解释、推荐和预览,按键选择后写入 $MERGED",
 
 	"usage_footer": `配置: ~/.config/stai/config.toml + 仓库级 .stai.toml
-环境变量覆盖: STAI_BASE_URL, STAI_API_KEY, STAI_MODEL, STAI_LANG, STAI_REVIEW_DETERMINISTIC, STAI_REVIEW_SEED, STAI_REVIEW_CACHE, STAI_NO_CACHE
+环境变量覆盖: STAI_BASE_URL, STAI_API_KEY, STAI_MODEL, STAI_LANG, STAI_REDACT_SECRETS, STAI_REVIEW_DETERMINISTIC, STAI_REVIEW_SEED, STAI_REVIEW_CACHE, STAI_NO_CACHE, STAI_REVIEW_VALIDATE_LOCATIONS, STAI_REVIEW_BUNDLE, NO_COLOR
 禁用钩子而不卸载: STAI_DISABLE=1
 `,
 
@@ -314,7 +314,7 @@ Usage:
 	"usage_cmd_mergetool":     "Explain, recommend, and preview each text conflict hunk, then write $MERGED after a key choice",
 
 	"usage_footer": `Config: ~/.config/stai/config.toml + per-repo .stai.toml
-Env overrides: STAI_BASE_URL, STAI_API_KEY, STAI_MODEL, STAI_LANG, STAI_REVIEW_DETERMINISTIC, STAI_REVIEW_SEED, STAI_REVIEW_CACHE, STAI_NO_CACHE
+Env overrides: STAI_BASE_URL, STAI_API_KEY, STAI_MODEL, STAI_LANG, STAI_REDACT_SECRETS, STAI_REVIEW_DETERMINISTIC, STAI_REVIEW_SEED, STAI_REVIEW_CACHE, STAI_NO_CACHE, STAI_REVIEW_VALIDATE_LOCATIONS, STAI_REVIEW_BUNDLE, NO_COLOR
 Disable hooks without uninstalling: STAI_DISABLE=1
 `,
 
