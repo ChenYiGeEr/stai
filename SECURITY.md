@@ -7,11 +7,11 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 
 | 边界 / Boundary | 描述 / Description | 缓解 / Mitigation |
 |---|---|---|
-| Git → stai | diff 内容可能包含恶意文本 | 不执行 diff 内容；只解析为文本后发送给模型 |
-| stai → LLM API | 通过 HTTPS 调用外部模型 | 强制 TLS；不跳过证书校验；API key 不落日志 |
+| Git → stai | diff 内容可能包含恶意文本 | 不执行 diff 内容；只解析为文本并在发送给模型前用 `<untrusted_*>` 数据定界符隔离、附加防 Prompt Injection 系统约束 |
+| stai → LLM API | 通过 HTTPS 调用外部模型 | 强制 TLS；不跳过证书校验；API key 不落日志；默认开启本地密钥扫描与脱敏（`[security] redact_secrets = true`），避免硬编码凭据外泄 |
 | 模型 → stai | LLM 返回的 location/file 路径可能越权 | 定位校验只接受在仓库根目录内、且出现在本次 diff 中的文件（见 review 定位校验） |
 | 配置文件 | 含有 API key | 写入时强制 `0600`；读时若权限过宽则告警，并建议 `chmod 600` |
-| 外部命令 | 只允许调用 `git`，且使用固定子命令和 `--` 分隔，避免 flag injection |
+| 外部命令 | 参数注入或越权读取 | 只允许调用 `git` 等固定子命令并用 `--` 分隔，拒绝以 `-` 开头的 ref/文件路径；PR 模板与 `explain`/`why`/`explain_file` 均强制仓库内路径与符号链接校验 |
 
 ## 已实现的加固 / Implemented hardening
 
@@ -21,6 +21,10 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 - API key 支持 `STAI_API_KEY` 环境变量，避免写入文件；若写入文件则文件权限为 `0600`。
 - 诊断日志不会记录 API key 或完整 Authorization header。
 - review 定位校验会拒绝指向仓库外或不在本次 diff 中的文件路径。
+- 发往 LLM 前默认执行本地密钥扫描与脱敏（AWS/GitHub/GitLab/OpenAI/Slack/Stripe/私钥/数据库凭证等），并在 review diff 新增行命中时直接产出确定性 `[HIGH]` 告警（`internal/redact`）。
+- 所有发往 LLM 的仓库内容（diff、文件、提交历史、PR 模板）均用 `<untrusted_*>` 定界符包裹（并转义闭合标签），配合系统提示词防 Prompt Injection 规则。
+- `stai mcp` 暴露的 4 个工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）全部严格只读；`explain_file` 额外校验普通文件（防 FIFO/设备阻塞）、2MiB 读取上限与 UTF-8 合法性，以及符号链接仓库包含性。
+- review 缓存与断点续审会话文件采用仓库独立密钥的 HMAC-SHA256 验签，防止本地篡改。
 
 ## 未实现 / Not implemented
 

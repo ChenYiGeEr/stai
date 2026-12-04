@@ -29,7 +29,7 @@ func (c *Client) GenerateCommit(ctx context.Context, cfg config.Commit, diff []b
 	messages := []chatMessage{
 		{Role: "system", Content: buildCommitSystemPromptLang(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), commitUserLead(en), body, truncated)},
+			diffStatsLine(files, changedLines, en), commitUserLead(en), wrapUntrustedData("diff", body), truncated)},
 	}
 
 	raw, err := c.chat(ctx, messages, nil)
@@ -87,11 +87,11 @@ func (c *Client) GeneratePRWithTemplate(ctx context.Context, cfg config.Commit, 
 	if template != "" {
 		userContent = fmt.Sprintf("%s\n\n%s\n%s\n\n%s\n\n%s%s",
 			diffStatsLine(files, changedLines, en),
-			prTemplateHeader(en), template,
-			prUserLead(en), diffBody, truncated)
+			prTemplateHeader(en), wrapUntrustedData("template", template),
+			prUserLead(en), wrapUntrustedData("diff", diffBody), truncated)
 	} else {
 		userContent = fmt.Sprintf("%s\n\n%s\n\n%s%s",
-			diffStatsLine(files, changedLines, en), prUserLead(en), diffBody, truncated)
+			diffStatsLine(files, changedLines, en), prUserLead(en), wrapUntrustedData("diff", diffBody), truncated)
 	}
 	messages := []chatMessage{
 		{Role: "system", Content: prSystemPromptWithTemplate(cfg, template, en)},
@@ -249,7 +249,7 @@ func (c *Client) GenerateExplanation(ctx context.Context, cfg config.Commit, pat
 	}
 	messages := []chatMessage{
 		{Role: "system", Content: explainSystemPrompt(cfg, en)},
-		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainUserLead(path, en), body, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainUserLead(path, en), wrapUntrustedData("file", body), truncated)},
 	}
 	raw, err := c.chatText(ctx, messages)
 	if err != nil {
@@ -312,7 +312,7 @@ func (c *Client) GenerateCommitExplanation(ctx context.Context, cfg config.Commi
 	}
 	messages := []chatMessage{
 		{Role: "system", Content: explainCommitSystemPrompt(en)},
-		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainCommitUserLead(rev, en), body, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainCommitUserLead(rev, en), wrapUntrustedData("commit", body), truncated)},
 	}
 	raw, err := c.chatText(ctx, messages)
 	if err != nil {
@@ -332,7 +332,7 @@ func (c *Client) GenerateWhyExplanation(ctx context.Context, cfg config.Commit, 
 	}
 	messages := []chatMessage{
 		{Role: "system", Content: whySystemPrompt(en)},
-		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", whyUserLead(target, en), body, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", whyUserLead(target, en), wrapUntrustedData("history", body), truncated)},
 	}
 	raw, err := c.chatText(ctx, messages)
 	if err != nil {
@@ -375,14 +375,14 @@ func (c *Client) GenerateSquashMsg(ctx context.Context, cfg config.Commit, baseR
 		} else {
 			userBuf.WriteString("\n\n分支提交记录:\n")
 		}
-		userBuf.WriteString(logStr)
+		userBuf.WriteString(wrapUntrustedData("log", logStr))
 	}
 	if en {
 		userBuf.WriteString("\n\nCombined diff:\n")
 	} else {
 		userBuf.WriteString("\n\n合并总 diff:\n")
 	}
-	userBuf.WriteString(diffBody)
+	userBuf.WriteString(wrapUntrustedData("diff", diffBody))
 	userBuf.WriteString(truncated)
 
 	messages := []chatMessage{

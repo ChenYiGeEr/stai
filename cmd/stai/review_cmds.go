@@ -151,7 +151,8 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 		} else {
 			logf("review blocked commit (strict, high severity)")
 		}
-		os.Exit(1)
+		exitFunc(1)
+		return
 	}
 }
 

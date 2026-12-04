@@ -556,9 +556,10 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 	}
 	manifest := reviewFileManifestLine(allFiles, en)
 	sysPrompt := reviewPromptForLangs(groupRules(p, group), diffLanguages(group), p.SuggestFixes, en)
+	wrappedDiff := wrapUntrustedData("diff", diff)
 	messages := []chatMessage{
 		{Role: "system", Content: sysPrompt},
-		{Role: "user", Content: fmt.Sprintf("%s%s%s\n\n%s%s", manifest, prefix, reviewUserLead(en), diff, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s%s%s\n\n%s%s", manifest, prefix, reviewUserLead(en), wrappedDiff, truncated)},
 	}
 
 	raw, err := c.chat(ctx, messages, seed)
@@ -575,7 +576,7 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 		messages = []chatMessage{
 			{Role: "system", Content: sysPrompt},
 			{Role: "user", Content: fmt.Sprintf(reviewRetryLead(en),
-				strings.Join(bad, " / "), fixHint, prefix, diff, truncated)},
+				strings.Join(bad, " / "), fixHint, prefix, wrappedDiff, truncated)},
 		}
 		raw, err = c.chat(ctx, messages, seed)
 		if err != nil {

@@ -26,18 +26,19 @@ func cmdHook(args []string) {
 	fs.Parse(args)
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, i18n.T("usage_hook"))
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 	switch fs.Arg(0) {
 	case "prepare-commit-msg":
 		hookPrepareCommitMsg(fs.Arg(1), fs.Arg(2))
 	case "pre-commit":
-		os.Exit(hookPreCommit())
+		exitFunc(hookPreCommit())
 	case "pre-push":
-		os.Exit(hookPrePush())
+		exitFunc(hookPrePush())
 	default:
 		fmt.Fprintf(os.Stderr, i18n.T("unknown_hook")+"\n", fs.Arg(0))
-		os.Exit(2)
+		exitFunc(2)
 	}
 }
 

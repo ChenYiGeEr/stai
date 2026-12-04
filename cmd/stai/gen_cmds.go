@@ -368,7 +368,8 @@ func cmdSplit(args []string) {
 
 	if fs.NArg() > 1 {
 		fmt.Fprintln(os.Stderr, i18n.T("usage_split"))
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 	rawRepo := *repoFlag
 	if rawRepo == "" && fs.NArg() > 0 {
@@ -387,7 +388,8 @@ func cmdSplit(args []string) {
 	fatal(err)
 	if len(bytes.TrimSpace(diff)) == 0 {
 		fmt.Fprintln(os.Stderr, "stai: "+i18n.T("staged_empty"))
-		os.Exit(1)
+		exitFunc(1)
+		return
 	}
 
 	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
@@ -413,7 +415,8 @@ func cmdChangelog(args []string) {
 
 	if fs.NArg() > 1 {
 		fmt.Fprintln(os.Stderr, i18n.T("usage_changelog"))
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 	repoDir, err := resolveRepoDir(*repoFlag)
 	fatal(err)
@@ -425,7 +428,8 @@ func cmdChangelog(args []string) {
 		tag, err := git.LastTagDir(repoDir)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, i18n.T("no_tag")+"\n", err)
-			os.Exit(2)
+			exitFunc(2)
+			return
 		}
 		since = tag
 	}

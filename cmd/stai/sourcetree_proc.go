@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 
 	"github.com/ChenYiGeEr/stai/internal/i18n"
@@ -22,6 +23,9 @@ var sourceTreeProcessNames = []string{"Sourcetree", "SourceTree"}
 // pgrepExact reports whether a process with this exact name is running.
 // pgrep -x exits 1 when nothing matches.
 var pgrepExact = func(name string) (bool, error) {
+	if runtime.GOOS != "darwin" {
+		return false, nil
+	}
 	cmd := exec.Command("pgrep", "-x", name)
 	if err := cmd.Run(); err != nil {
 		var ee *exec.ExitError

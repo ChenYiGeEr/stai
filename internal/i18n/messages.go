@@ -112,6 +112,7 @@ var zhCN = map[string]string{
 	"install_remove_manually": "Remove them manually: SourceTree → Settings → Custom Actions:",
 	"install_remove_failed":   "SourceTree custom actions not removed: %v\n",
 	"install_removed":         "SourceTree custom actions removed: %d (restart SourceTree)",
+	"sourcetree_macos_only":   "当前平台不是 macOS，已跳过 SourceTree 自定义操作集成",
 
 	// misc
 	"dialog_edit_body":  "可编辑,确定后复制到剪贴板,再到 SourceTree 提交框粘贴",
@@ -385,6 +386,7 @@ Disable hooks without uninstalling: STAI_DISABLE=1
 	"install_remove_manually": "Remove them manually: SourceTree → Settings → Custom Actions:",
 	"install_remove_failed":   "SourceTree custom actions not removed: %v\n",
 	"install_removed":         "SourceTree custom actions removed: %d (restart SourceTree)",
+	"sourcetree_macos_only":   "SourceTree custom actions integration is macOS-only; skipped on this platform",
 
 	"dialog_edit_body":  "Editable — confirm to copy to the clipboard, then paste into the SourceTree commit box",
 	"dialog_edit_title": "stai — edit commit message",

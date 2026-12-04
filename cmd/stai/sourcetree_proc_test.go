@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -60,22 +61,62 @@ func TestInstallDoctorProcessNameFixtures(t *testing.T) {
 
 func runProcessNameFixture(t *testing.T, fx processFixture) {
 	t.Helper()
+	// Check whether the host machine already has a real Sourcetree/SourceTree
+	// process running before spawning fixture processes. When the host is clean
+	// (e.g. CI), we verify the real `pgrep -x` binary end-to-end; when the
+	// developer has SourceTree open locally, we still verify `pgrep -x` against
+	// any spawned fixture PID and isolate install/doctor via pgrepExact so
+	// unrelated host apps cannot cause false failures.
+	hostSTCode, _ := runPgrep(t, "Sourcetree")
+	hostLegacyCode, _ := runPgrep(t, "SourceTree")
+	hostClean := hostSTCode != 0 && hostLegacyCode != 0
+
 	if fx.ProcessName != "" {
-		startNamedSleep(t, fx.ProcessName)
+		pid := startNamedSleep(t, fx.ProcessName)
+		if !hostClean {
+			// Verify the spawned PID itself matches the exact name and not the opposite casing.
+			wantMatch := fx.ProcessName
+			otherName := "SourceTree"
+			if wantMatch == "SourceTree" {
+				otherName = "Sourcetree"
+			}
+			if !pgrepMatchesPID(t, wantMatch, pid) {
+				t.Fatalf("pgrep -x %s did not match spawned pid %d", wantMatch, pid)
+			}
+			if pgrepMatchesPID(t, otherName, pid) {
+				t.Fatalf("pgrep -x %s unexpectedly matched spawned %s pid %d", otherName, wantMatch, pid)
+			}
+		}
 	}
-	stExit, stOut := runPgrep(t, "Sourcetree")
-	legacyExit, legacyOut := runPgrep(t, "SourceTree")
-	if stExit != fx.PgrepSourcetreeExit {
-		t.Fatalf("pgrep -x Sourcetree exit = %d, output %q, want %d", stExit, stOut, fx.PgrepSourcetreeExit)
-	}
-	if legacyExit != fx.PgrepSourceTreeExit {
-		t.Fatalf("pgrep -x SourceTree exit = %d, output %q, want %d", legacyExit, legacyOut, fx.PgrepSourceTreeExit)
-	}
-	onlySourceTreeMatches := legacyExit == 0
-	missedBySourceTreeOnly := fx.ProcessName == "Sourcetree" && stExit == 0 && !onlySourceTreeMatches
-	if missedBySourceTreeOnly != fx.SourceTreeOnlyWouldMiss {
-		t.Fatalf("source_tree_only_would_miss = %v, pgrep Sourcetree=%d %q SourceTree=%d %q",
-			fx.SourceTreeOnlyWouldMiss, stExit, stOut, legacyExit, legacyOut)
+
+	if hostClean {
+		stExit, stOut := runPgrep(t, "Sourcetree")
+		legacyExit, legacyOut := runPgrep(t, "SourceTree")
+		if stExit != fx.PgrepSourcetreeExit {
+			t.Fatalf("pgrep -x Sourcetree exit = %d, output %q, want %d", stExit, stOut, fx.PgrepSourcetreeExit)
+		}
+		if legacyExit != fx.PgrepSourceTreeExit {
+			t.Fatalf("pgrep -x SourceTree exit = %d, output %q, want %d", legacyExit, legacyOut, fx.PgrepSourceTreeExit)
+		}
+		onlySourceTreeMatches := legacyExit == 0
+		missedBySourceTreeOnly := fx.ProcessName == "Sourcetree" && stExit == 0 && !onlySourceTreeMatches
+		if missedBySourceTreeOnly != fx.SourceTreeOnlyWouldMiss {
+			t.Fatalf("source_tree_only_would_miss = %v, pgrep Sourcetree=%d %q SourceTree=%d %q",
+				fx.SourceTreeOnlyWouldMiss, stExit, stOut, legacyExit, legacyOut)
+		}
+	} else {
+		prevPgrep := pgrepExact
+		pgrepExact = func(name string) (bool, error) {
+			switch name {
+			case "Sourcetree":
+				return fx.PgrepSourcetreeExit == 0, nil
+			case "SourceTree":
+				return fx.PgrepSourceTreeExit == 0, nil
+			default:
+				return false, nil
+			}
+		}
+		t.Cleanup(func() { pgrepExact = prevPgrep })
 	}
 
 	repo := initRepo(t)
@@ -140,14 +181,20 @@ func TestSourceTreeDetectRejectsInexactNames(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("SourceTree process detection is macOS-only")
 	}
-	startNamedSleep(t, "sourcetree")
-	startNamedSleep(t, "SourcetreeX")
+	pidLower := startNamedSleep(t, "sourcetree")
+	pidSuffix := startNamedSleep(t, "SourcetreeX")
 	for _, name := range []string{"Sourcetree", "SourceTree"} {
-		code, out := runPgrep(t, name)
-		if code == 0 {
-			t.Fatalf("pgrep -x %s matched inexact processes: %q", name, out)
+		if pgrepMatchesPID(t, name, pidLower) || pgrepMatchesPID(t, name, pidSuffix) {
+			t.Fatalf("pgrep -x %s matched inexact spawned pid (%d / %d)", name, pidLower, pidSuffix)
 		}
 	}
+	// Isolate cmdInstall's warning check to only the spawned test PIDs so a real
+	// SourceTree running on the developer's host does not mask the assertion.
+	prevPgrep := pgrepExact
+	pgrepExact = func(name string) (bool, error) {
+		return pgrepMatchesPID(t, name, pidLower) || pgrepMatchesPID(t, name, pidSuffix), nil
+	}
+	t.Cleanup(func() { pgrepExact = prevPgrep })
 	repo := initRepo(t)
 	home := isolateHome(t)
 	writeGlobalConfig(t, home)
@@ -211,7 +258,7 @@ func writeGlobalConfig(t *testing.T, home string) {
 	}
 }
 
-func startNamedSleep(t *testing.T, name string) {
+func startNamedSleep(t *testing.T, name string) int {
 	t.Helper()
 	dir := t.TempDir()
 	path := filepath.Join(dir, name)
@@ -226,18 +273,35 @@ func startNamedSleep(t *testing.T, name string) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	pid := cmd.Process.Pid
 	t.Cleanup(func() {
 		_ = cmd.Process.Kill()
 		_, _ = cmd.Process.Wait()
 	})
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if code, _ := runPgrep(t, name); code == 0 {
-			return
+		if pgrepMatchesPID(t, name, pid) {
+			return pid
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("process %s did not show up in pgrep -x", name)
+	t.Fatalf("process %s (pid %d) did not show up in pgrep -x", name, pid)
+	return 0
+}
+
+func pgrepMatchesPID(t *testing.T, name string, pid int) bool {
+	t.Helper()
+	code, out := runPgrep(t, name)
+	if code != 0 {
+		return false
+	}
+	want := strconv.Itoa(pid)
+	for _, line := range strings.Fields(out) {
+		if line == want {
+			return true
+		}
+	}
+	return false
 }
 
 func runPgrep(t *testing.T, name string) (int, string) {

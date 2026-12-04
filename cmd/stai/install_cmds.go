@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -21,7 +22,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "'\\''") + "'"
 }
 
-var errWizardCancelled = errors.New("wizard cancelled")
+var (
+	errWizardCancelled       = errors.New("wizard cancelled")
+	errSourceTreeUnsupported = errors.New("SourceTree custom actions are only supported on macOS")
+)
 
 // cmdInstall writes the prepare-commit-msg, pre-commit, and pre-push hooks
 // into the current repository and registers the SourceTree custom actions
@@ -45,7 +49,8 @@ func cmdInstall(args []string) {
 			var werr error
 			cfg, selectedActions, werr = runInstallWizard(*noSourceTree)
 			if errors.Is(werr, errWizardCancelled) {
-				os.Exit(0)
+				exitFunc(0)
+				return
 			}
 			if werr != nil {
 				fatal(werr)
@@ -150,6 +155,10 @@ exit 0
 	// Warn, then keep writing. The warning is not a failed install.
 	warnIfSourceTreeRunning(sourceTreeInstallInteractiveFn())
 	if err := installSourceTreeActionsFn(exe, actions); err != nil {
+		if errors.Is(err, errSourceTreeUnsupported) {
+			fmt.Println(i18n.T("sourcetree_macos_only"))
+			return
+		}
 		fmt.Fprintf(os.Stderr, i18n.T("install_actions_failed"), err)
 		fmt.Fprintln(os.Stderr, i18n.T("install_add_manually"))
 		for _, a := range actions {
@@ -223,7 +232,9 @@ func cmdUninstall(args []string) {
 		// Still run log/config cleanup and final message
 	} else {
 		removed, err := uninstallSourceTreeActions(exe, cfg.SourceTree)
-		if err != nil {
+		if errors.Is(err, errSourceTreeUnsupported) {
+			fmt.Println(i18n.T("sourcetree_macos_only"))
+		} else if err != nil {
 			fmt.Fprintf(os.Stderr, i18n.T("install_remove_failed"), err)
 			fmt.Fprintln(os.Stderr, i18n.T("install_remove_manually"))
 			for _, a := range sourceTreeActions(cfg.SourceTree) {
@@ -312,6 +323,9 @@ func installSourceTreeActions(exe string, actions []staiAction) error {
 // installSourceTreeActionsAt writes actions to plistPath (or SourceTree's
 // default actions.plist when plistPath is empty).
 func installSourceTreeActionsAt(exe string, actions []staiAction, plistPath string) error {
+	if runtime.GOOS != "darwin" {
+		return errSourceTreeUnsupported
+	}
 	data, err := json.Marshal(actions)
 	if err != nil {
 		return err
@@ -332,6 +346,9 @@ func installSourceTreeActionsAt(exe string, actions []staiAction, plistPath stri
 // or the configured captions) from actions.plist and returns how many were
 // removed. Other tools' entries are preserved.
 func uninstallSourceTreeActions(exe string, st config.SourceTree) (int, error) {
+	if runtime.GOOS != "darwin" {
+		return 0, errSourceTreeUnsupported
+	}
 	captions, err := json.Marshal([]string{st.ActionCaption, st.ReviewActionCaption, st.PRActionCaption, st.PRTitleActionCaption, st.ReviewBranchActionCaption, st.StashMsgActionCaption, st.ExplainActionCaption, st.ExplainCommitActionCaption, st.ReviewCommitActionCaption, st.SplitActionCaption, st.ChangelogActionCaption})
 	if err != nil {
 		return 0, err

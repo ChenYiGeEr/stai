@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/ChenYiGeEr/stai/internal/git"
@@ -330,7 +331,25 @@ func Default() Config {
 			SplitActionCaption:            "AI 拆分 commit 建议",
 			ChangelogActionCaption:        "AI 生成 changelog",
 		},
-		Log: Log{Path: filepath.Join(home, "Library", "Logs", "stai.log")},
+		Log: Log{Path: defaultLogPath(home)},
+	}
+}
+
+// defaultLogPath returns the platform-conventional diagnostic log path.
+func defaultLogPath(home string) string {
+	switch runtime.GOOS {
+	case "darwin":
+		return filepath.Join(home, "Library", "Logs", "stai.log")
+	case "windows":
+		if localAppData := os.Getenv("LocalAppData"); localAppData != "" {
+			return filepath.Join(localAppData, "stai", "stai.log")
+		}
+		return filepath.Join(home, "AppData", "Local", "stai", "stai.log")
+	default:
+		if stateHome := os.Getenv("XDG_STATE_HOME"); stateHome != "" {
+			return filepath.Join(stateHome, "stai", "stai.log")
+		}
+		return filepath.Join(home, ".local", "state", "stai", "stai.log")
 	}
 }
 

@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -168,6 +170,8 @@ func cmdDoctor(args []string) {
 				warn(fmt.Sprintf(i18n.T("doctor_actions_error"), ierr))
 			}
 		}
+	} else if errors.Is(err, errSourceTreeUnsupported) {
+		infof(i18n.T("sourcetree_macos_only"))
 	} else {
 		warn(fmt.Sprintf(i18n.T("doctor_actions_error"), err))
 	}
@@ -176,7 +180,10 @@ func cmdDoctor(args []string) {
 	// Log writable
 	if cfg.Log.Path != "" {
 		p := config.ExpandHome(cfg.Log.Path)
-		if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644); err == nil {
+		if dir := filepath.Dir(p); dir != "" && dir != "." {
+			_ = os.MkdirAll(dir, 0o755)
+		}
+		if f, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
 			f.Close()
 			ok(fmt.Sprintf(i18n.T("doctor_log_writable"), p))
 		} else {
@@ -198,6 +205,9 @@ var countSourceTreeActionsFn = countSourceTreeActions
 // countSourceTreeActions returns how many stai entries are present in
 // SourceTree's actions.plist without modifying the file.
 func countSourceTreeActions(exe string, extraPaths ...string) (int, error) {
+	if runtime.GOOS != "darwin" {
+		return 0, errSourceTreeUnsupported
+	}
 	args := []string{"osascript", "-l", "JavaScript", "-e", countActionsPlistJXA, "--", exe}
 	args = append(args, extraPaths...)
 	cmd := utf8Cmd(args[0], args[1:]...)

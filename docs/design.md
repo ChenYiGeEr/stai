@@ -2,6 +2,20 @@
 
 本文记录 stai 的定位、接入方式与关键决策。使用方法见仓库根目录的 [README.md](../README.md)。已批准切片放在本文顶部；下文原有设计说明保持不变，只更新交付顺序里已被本切片取代的那一行。
 
+## 绑定切片 2026-12-05：安全脱敏、历史分析与只读 MCP 工具集
+
+- 产品：stai（本地密钥脱敏、PR 模板自动填充、历史提交分析、代码考古、`squash-msg` 与 4 个只读 MCP 工具）
+- 日期：2026-12-05（亚洲/上海）
+- 状态：已完成交付。
+
+### 已交付范围
+
+- **本地密钥扫描与脱敏（`internal/redact`）**：发往 LLM 前默认脱敏硬编码密钥/私钥（`[security] redact_secrets = true`，支持 `allow_patterns` 与 `STAI_REDACT_SECRETS`），并在 review 新增行命中时产出确定性 `[HIGH]` 告警；发往模型的仓库文本统一使用 `<untrusted_*>` 定界符与防 Prompt Injection 系统提示词隔离。
+- **PR 模板自动发现（`internal/git/template.go`）**：`stai pr` 自动查找并按仓库 PR 模板填充（支持 `[pr] template_path` 与仓库符号链接边界校验）；`stai gen` 坚持严格 Conventional Commits 模板，避免受不规范历史提交影响。
+- **历史提交审查/解释与 SourceTree `$SHA` 菜单**：`stai review -rev <sha|range>`（兼容根提交、不写补丁清单）、`stai explain -commit <sha>`，并在 SourceTree 自定义操作中新增对应两条 `$SHA` 日志右键菜单（总计 11 项）。
+- **代码考古与合入前整理**：新增 `stai why <file>:<start>[,<end>]`（`git log -L` 演进总结）与 `stai squash-msg [-base <ref>]`（汇总分支提交与总 diff 生成单条 squash 提交信息）。
+- **四个只读 MCP 工具（`stai mcp`）**：在 `review_diff` 外新增 `generate_commit_message`、`generate_pr_description`、`explain_file`，严格保持零写入工具不变量。
+
 ## 绑定切片 2026-12-01：审查补丁
 
 - 产品：stai（CLI 审查报告与 `stai apply-fixes`）
@@ -399,7 +413,7 @@ SourceTree 升级几乎不会影响我们；换用其他 Git GUI（Tower、Fork�
 | 决策点 | 结论 |
 | --- | --- |
 | 接入形态 | 外部伴侣工具：git 钩子 + SourceTree 自定义操作 + mergetool 包装 |
-| 交付顺序 | M1 commit 信息生成 → M2 提交前 review → M3-A/B/C 分支级辅助（PR 描述/标题、分支 review、stash 信息、文件解释、commit 拆分建议、changelog）→ 2026-11-12 文本冲突 mergetool → 2026-12-01 审查补丁（本切片，见文首）→ `split --apply` → 三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）→ `auto_apply` → 非文本冲突处理 |
+| 交付顺序 | M1 commit 信息生成 → M2 提交前 review → M3-A/B/C 分支级辅助（PR 描述/标题、分支 review、stash 信息、文件解释、commit 拆分建议、changelog）→ 2026-11-12 文本冲突 mergetool → 2026-12-01 审查补丁 → 2026-12-05 安全脱敏、历史分析（`review -rev`/`explain -commit`/`why`/`squash-msg`）、PR 模板与三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）（均已交付）→ 后续：`split --apply` → `auto_apply` → 非文本冲突处理 |
 | AI 辅助输出交互 | 统一「生成并复制到剪贴板 + 系统通知」：commit、PR 描述/标题、stash 信息、文件解释、拆分建议、changelog 均通过剪贴板交付，不切换窗口焦点 |
 | review 增强 | 可选 `review.suggest_fixes` 为每条问题请求修改建议；strict 模式仍只阻断 high，AI 故障永不阻断 |
 | PR 描述与标题 | `stai pr` 一次模型调用同时产出标题+描述（F1 契约：剪贴板=标题行+正文整块，通知副标题=标题行，标题按 Conventional Commits 校验不合规重试）；`stai pr-title` 保留专用标题提示词，服务只需一行的场景（squash merge、PR 模板仓库） |

@@ -30,7 +30,8 @@ func cmdConfig(args []string) {
 
 	if !isTerminal(os.Stdin.Fd()) {
 		fmt.Fprintln(os.Stderr, "stai config: a TTY is required for the interactive wizard")
-		os.Exit(2)
+		exitFunc(2)
+		return
 	}
 
 	// Back up the existing config only when there is one to back up.
@@ -46,7 +47,8 @@ func cmdConfig(args []string) {
 	// Reconfigure only the config file; skip the SourceTree action selection.
 	cfg, _, err := runInstallWizard(true)
 	if err == errWizardCancelled {
-		os.Exit(0)
+		exitFunc(0)
+		return
 	}
 	fatal(err)
 	_ = cfg
