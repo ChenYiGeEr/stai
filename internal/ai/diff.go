@@ -78,6 +78,43 @@ func diffFilePaths(chunk []byte) []string {
 	return out
 }
 
+// allDiffFilePaths returns the deduplicated list of all file paths touched by
+// a diff (including deleted files via "diff --git a/<p> b/<p>" headers) in
+// appearance order, used to give multi-group reviews whole-change context.
+func allDiffFilePaths(diff []byte) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(p string) {
+		p = strings.TrimSpace(p)
+		if p == "" || p == "/dev/null" || seen[p] {
+			return
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	inHunk := false
+	for _, line := range strings.Split(string(diff), "\n") {
+		if strings.HasPrefix(line, "diff --git ") {
+			inHunk = false
+			rest := strings.TrimPrefix(line, "diff --git ")
+			if idx := strings.LastIndex(rest, " b/"); idx >= 0 {
+				add(rest[idx+3:])
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "@@ ") {
+			inHunk = true
+			continue
+		}
+		if !inHunk && strings.HasPrefix(line, "+++ ") {
+			p := strings.TrimPrefix(strings.TrimSpace(line), "+++ ")
+			p = strings.TrimPrefix(p, "b/")
+			add(p)
+		}
+	}
+	return out
+}
+
 // groupDiff splits a diff into review groups: each file becomes a chunk
 // (split on "diff --git" headers), chunks are batched into groups whose
 // combined changed-line count (added + removed, excluding file headers)

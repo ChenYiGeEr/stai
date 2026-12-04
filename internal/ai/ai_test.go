@@ -10,7 +10,9 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1856,5 +1858,114 @@ diff --git a/svc/App.kt b/svc/App.kt
 		if !strings.Contains(promptEN, needle) {
 			t.Errorf("en prompt missing %q", needle)
 		}
+	}
+}
+
+func TestParseReviewJSONAndTrailingPatchRescue(t *testing.T) {
+	patch := "diff --git a/a.go b/a.go\n--- a/a.go\n+++ b/a.go\n@@ -1,1 +1,1 @@\n-old\n+new\n"
+	jsonReply := "```json\n" + `[{"severity":"HIGH","location":"a.go:1","message":"bad value","suggested_fix":"use new","patch":` +
+		strconv.Quote(patch) + `}]` + "\n```"
+
+	findings, bad := parseReviewMode(jsonReply, true)
+	if len(bad) != 0 || len(findings) != 1 {
+		t.Fatalf("JSON parse failed: findings=%+v bad=%v", findings, bad)
+	}
+	if findings[0].Severity != "high" || findings[0].Location != "a.go:1" || findings[0].SuggestedFix != "use new" || findings[0].Patch != patch {
+		t.Errorf("unexpected JSON finding: %+v", findings[0])
+	}
+
+	// allowPatch=false must strip patch even in JSON replies.
+	findingsNoPatch, bad := parseReviewMode(jsonReply, false)
+	if len(bad) != 0 || len(findingsNoPatch) != 1 || findingsNoPatch[0].Patch != "" {
+		t.Errorf("expected patch stripped when allowPatch=false: %+v bad=%v", findingsNoPatch, bad)
+	}
+
+	// Empty JSON array and wrapped object mean OK (no findings, no bad lines).
+	for _, empty := range []string{"[]", `{"findings": []}`} {
+		if f, b := parseReviewMode(empty, true); len(f) != 0 || len(b) != 0 {
+			t.Errorf("empty JSON %s yielded findings=%+v bad=%v", empty, f, b)
+		}
+	}
+
+	// Trailing diff --git block separated by blank line in text mode must attach
+	// to the matching finding without turning diff lines into [?] bad lines.
+	textReply := "[HIGH] a.go:1 - bad value\n> 建议修改: use new\n\n" + patch
+	tf, tb := parseReviewMode(textReply, true)
+	if len(tb) != 0 {
+		t.Fatalf("trailing diff leaked into bad lines: %v", tb)
+	}
+	if len(tf) != 1 || tf[0].Patch != patch {
+		t.Fatalf("trailing diff did not attach to finding: %+v", tf)
+	}
+}
+
+func TestDedupFindingsByLocation(t *testing.T) {
+	in := []Finding{
+		{Severity: "high", Location: "install.sh:119", Message: "trap leaks"},
+		{Severity: "medium", Location: "install.sh:119", Message: "trap leaks (reworded)", SuggestedFix: "use subshell", Patch: "diff --git a/install.sh b/install.sh\n--- a/install.sh\n+++ b/install.sh\n@@ -1 +1 @@\n-a\n+b\n"},
+		{Severity: "low", Location: "install.sh:125", Message: "different line"},
+	}
+	sortFindings(in)
+	got := dedupFindingsByLocation(in)
+	if len(got) != 2 {
+		t.Fatalf("got %d findings, want 2: %+v", len(got), got)
+	}
+	if got[0].Severity != "high" || got[0].SuggestedFix != "use subshell" || got[0].Patch == "" {
+		t.Errorf("dedup did not preserve highest severity + fix/patch: %+v", got[0])
+	}
+}
+
+func TestGenerateReviewInjectsFileManifestAndTracksUsage(t *testing.T) {
+	setLang(t, "en")
+	var mu sync.Mutex
+	var userPrompts []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req chatRequest
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		userPrompts = append(userPrompts, req.Messages[len(req.Messages)-1].Content)
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{
+				"role":    "assistant",
+				"content": "[]",
+			}}},
+			"usage": map[string]int64{
+				"prompt_tokens":     100,
+				"completion_tokens": 25,
+				"total_tokens":      125,
+			},
+		})
+	}))
+	defer srv.Close()
+
+	diff := []byte("diff --git a/notify.go b/notify.go\n--- a/notify.go\n+++ b/notify.go\n@@ -1 +1,2 @@\n package main\n+// a\n" +
+		"diff --git a/notify_other.go b/notify_other.go\n--- a/notify_other.go\n+++ b/notify_other.go\n@@ -1 +1,2 @@\n package main\n+// b\n" +
+		"diff --git a/other_pkg/x.go b/other_pkg/x.go\n--- a/other_pkg/x.go\n+++ b/other_pkg/x.go\n@@ -1 +1,2 @@\n package other\n+// c\n")
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	findings, err := c.GenerateReview(context.Background(), ReviewParams{
+		Diff:          diff,
+		GroupMaxLines: 2,
+		Concurrency:   2,
+		Bundle:        true,
+	})
+	if err != nil {
+		t.Fatalf("GenerateReview: %v", err)
+	}
+	if len(findings) != 0 {
+		t.Fatalf("expected 0 findings, got %+v", findings)
+	}
+	if len(userPrompts) != 2 {
+		t.Fatalf("expected 2 groups, got %d", len(userPrompts))
+	}
+	for i, p := range userPrompts {
+		if !strings.Contains(p, "notify.go") || !strings.Contains(p, "notify_other.go") || !strings.Contains(p, "other_pkg/x.go") {
+			t.Errorf("group %d prompt missing complete file manifest:\n%s", i, p)
+		}
+	}
+	u := c.Usage()
+	if u.Requests != 2 || u.PromptTokens != 200 || u.CompletionTokens != 50 || u.TotalTokens != 250 {
+		t.Errorf("Usage() = %+v, want {Prompt:200 Completion:50 Total:250 Requests:2}", u)
 	}
 }

@@ -126,7 +126,12 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 		}
 	}
 
+	runStarted := time.Now()
 	groups := groupDiffWithLimit(reorderDiff(p.Diff, p.Bundle), p.GroupMaxLines, p.MaxChars)
+	var allFiles []string
+	if p.Bundle && len(groups) > 1 {
+		allFiles = allDiffFilePaths(p.Diff)
+	}
 	if p.Logf != nil {
 		p.Logf("review start groups=%d temperature=%v deterministic=%v seed=%v cache=%v base_seed=%d resumed=%v completed=%d",
 			len(groups), c.Temperature, p.Deterministic, p.Seed, p.Cache, baseSeed, resumed, len(done))
@@ -169,7 +174,7 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 		// Append, don't overwrite: all already carries the resumed session's
 		// findings (prev); clobbering it would drop them from the output.
 		var fresh []Finding
-		fresh, err = c.reviewGroupsParallel(ctx, p, groups, baseSeed, groupTimeout, done, &mu, record)
+		fresh, err = c.reviewGroupsParallel(ctx, p, groups, allFiles, baseSeed, groupTimeout, done, &mu, record)
 		all = append(all, fresh...)
 	} else {
 		for i, g := range groups {
@@ -184,7 +189,7 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 			}
 			groupCtx, cancel := c.groupContext(ctx, groupTimeout)
 			var findings []Finding
-			findings, err = c.reviewGroup(groupCtx, p, g, i+1, len(groups), groupSeed(baseSeed, i))
+			findings, err = c.reviewGroup(groupCtx, p, g, allFiles, i+1, len(groups), groupSeed(baseSeed, i))
 			cancel()
 			if err != nil {
 				break
@@ -196,6 +201,14 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 	all = c.filterValidLocations(p, all, ranges)
 	if len(all) > 0 {
 		sortFindings(all)
+		if p.ValidateLocations {
+			all = dedupFindingsByLocation(all)
+		}
+	}
+	if p.Logf != nil {
+		u := c.Usage()
+		p.Logf("review summary groups=%d findings=%d requests=%d tokens=%d (prompt=%d completion=%d) elapsed=%s err=%v",
+			len(groups), len(all), u.Requests, u.TotalTokens, u.PromptTokens, u.CompletionTokens, time.Since(runStarted).Round(time.Millisecond), err)
 	}
 	if err != nil {
 		sessionMu.Lock()
@@ -392,7 +405,7 @@ func sortedDoneKeys(done map[int]bool) []int {
 // error cancels everything still queued or in flight (fast-fail, matching
 // the serial mode) and is returned; every group that completes calls record
 // so session progress survives an interruption.
-func (c *Client) reviewGroupsParallel(ctx context.Context, p ReviewParams, groups [][]byte, baseSeed int64, groupTimeout time.Duration, done map[int]bool, mu *sync.Mutex, record func(groupNum int, findings []Finding)) ([]Finding, error) {
+func (c *Client) reviewGroupsParallel(ctx context.Context, p ReviewParams, groups [][]byte, allFiles []string, baseSeed int64, groupTimeout time.Duration, done map[int]bool, mu *sync.Mutex, record func(groupNum int, findings []Finding)) ([]Finding, error) {
 	workers := p.Concurrency
 	if workers > len(groups) {
 		workers = len(groups)
@@ -424,7 +437,7 @@ func (c *Client) reviewGroupsParallel(ctx context.Context, p ReviewParams, group
 			defer func() { <-sem }()
 			groupCtx, groupCancel := c.groupContext(ctx, groupTimeout)
 			defer groupCancel()
-			findings, err := c.reviewGroup(groupCtx, p, g, i+1, len(groups), groupSeed(baseSeed, i))
+			findings, err := c.reviewGroup(groupCtx, p, g, allFiles, i+1, len(groups), groupSeed(baseSeed, i))
 			results[i] = findings
 			if err != nil {
 				e := err
@@ -454,7 +467,7 @@ func (c *Client) reviewGroupsParallel(ctx context.Context, p ReviewParams, group
 }
 
 // reviewGroup reviews one diff group (a single call, with parse retries).
-func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, num, total int, seed *int64) (findings []Finding, err error) {
+func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, allFiles []string, num, total int, seed *int64) (findings []Finding, err error) {
 	en := c.isEnglish()
 	started := time.Now()
 	if p.Logf != nil {
@@ -485,10 +498,11 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 			prefix = fmt.Sprintf("(第 %d/%d 组) ", num, total)
 		}
 	}
+	manifest := reviewFileManifestLine(allFiles, en)
 	sysPrompt := reviewPromptForLangs(groupRules(p, group), diffLanguages(group), p.SuggestFixes, en)
 	messages := []chatMessage{
 		{Role: "system", Content: sysPrompt},
-		{Role: "user", Content: fmt.Sprintf("%s%s\n\n%s%s", prefix, reviewUserLead(en), diff, truncated)},
+		{Role: "user", Content: fmt.Sprintf("%s%s%s\n\n%s%s", manifest, prefix, reviewUserLead(en), diff, truncated)},
 	}
 
 	raw, err := c.chat(ctx, messages, seed)

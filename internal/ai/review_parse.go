@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"sort"
@@ -149,14 +150,169 @@ func parseReview(raw string) (findings []Finding, bad []string) {
 	return parseReviewMode(raw, false)
 }
 
-// parseReviewMode is parseReview. When allowPatch is true, a unified diff
-// placed immediately after a finding or its one-line suggestion is kept on
-// that finding. A block that is not a unified diff is not adoptable and is
-// not turned into extra findings, so the review does not fail for it.
+// dedupFindingsByLocation collapses duplicate findings that point to the exact
+// same file:line (e.g. after retry accumulation or multi-hunk splits) while
+// preserving order. Assumes findings are already sorted high → low → advisory
+// so the highest-severity entry is kept and enriched with any SuggestedFix or
+// Patch carried by the duplicate. Findings without a positive line number are
+// deduplicated only by exact canonical line.
+func dedupFindingsByLocation(findings []Finding) []Finding {
+	if len(findings) <= 1 {
+		return findings
+	}
+	type locKey struct {
+		path string
+		line int
+	}
+	byLoc := make(map[locKey]int, len(findings))
+	byExact := make(map[string]int, len(findings))
+	out := make([]Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.Location != "" {
+			p, ln := splitLocation(f.Location)
+			if ln > 0 {
+				k := locKey{path: p, line: ln}
+				if idx, ok := byLoc[k]; ok {
+					if out[idx].SuggestedFix == "" && f.SuggestedFix != "" {
+						out[idx].SuggestedFix = f.SuggestedFix
+					}
+					if out[idx].Patch == "" && f.Patch != "" {
+						out[idx].Patch = f.Patch
+					}
+					continue
+				}
+				byLoc[k] = len(out)
+				out = append(out, f)
+				continue
+			}
+		}
+		exact := f.line()
+		if idx, ok := byExact[exact]; ok {
+			if out[idx].SuggestedFix == "" && f.SuggestedFix != "" {
+				out[idx].SuggestedFix = f.SuggestedFix
+			}
+			if out[idx].Patch == "" && f.Patch != "" {
+				out[idx].Patch = f.Patch
+			}
+			continue
+		}
+		byExact[exact] = len(out)
+		out = append(out, f)
+	}
+	return out
+}
+
+type rawJSONFinding struct {
+	Severity     string `json:"severity"`
+	Location     string `json:"location"`
+	File         string `json:"file"`
+	Line         int    `json:"line"`
+	Message      string `json:"message"`
+	SuggestedFix string `json:"suggested_fix"`
+	Patch        string `json:"patch"`
+}
+
+// parseReviewJSON attempts to decode a structured JSON review reply — either a
+// bare array [...] or an object {"findings": [...]}. Returns (findings, true)
+// when s is valid review JSON, or (nil, false) so the caller falls back to the
+// line-based parser.
+func parseReviewJSON(s string, allowPatch bool) ([]Finding, bool) {
+	trimmed := strings.TrimSpace(s)
+	if trimmed == "" || (trimmed[0] != '[' && trimmed[0] != '{') {
+		return nil, false
+	}
+	var items []rawJSONFinding
+	if trimmed[0] == '[' {
+		if err := json.Unmarshal([]byte(trimmed), &items); err != nil {
+			return nil, false
+		}
+	} else {
+		var obj struct {
+			Findings *[]rawJSONFinding `json:"findings"`
+		}
+		if err := json.Unmarshal([]byte(trimmed), &obj); err != nil || obj.Findings == nil {
+			return nil, false
+		}
+		items = *obj.Findings
+	}
+	if len(items) == 0 {
+		return nil, true
+	}
+	findings := make([]Finding, 0, len(items))
+	for _, it := range items {
+		msg := strings.TrimSpace(it.Message)
+		if msg == "" {
+			continue
+		}
+		sev := strings.ToLower(strings.TrimSpace(it.Severity))
+		switch sev {
+		case "high", "medium", "low":
+		default:
+			sev = ""
+		}
+		loc := strings.TrimSpace(it.Location)
+		if loc == "" && strings.TrimSpace(it.File) != "" {
+			loc = strings.TrimSpace(it.File)
+			if it.Line > 0 {
+				loc = fmt.Sprintf("%s:%d", loc, it.Line)
+			}
+		}
+		f := Finding{
+			Severity:     sev,
+			Location:     loc,
+			Message:      msg,
+			SuggestedFix: strings.TrimSpace(it.SuggestedFix),
+		}
+		if allowPatch && strings.TrimSpace(it.Patch) != "" {
+			patch := strings.ReplaceAll(it.Patch, "\r\n", "\n")
+			if !strings.HasSuffix(patch, "\n") {
+				patch += "\n"
+			}
+			if applyfixes.IsUnifiedDiff(patch) {
+				f.Patch = patch
+			}
+		}
+		findings = append(findings, f)
+	}
+	return findings, true
+}
+
+// attachPatchByFile tries to bind a trailing unified diff block to the first
+// unpatched finding whose file path matches the patch's target file.
+func attachPatchByFile(findings []Finding, patch string) bool {
+	paths := diffFilePaths([]byte(patch))
+	if len(paths) == 0 {
+		return false
+	}
+	targetSet := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		targetSet[p] = true
+	}
+	for i := range findings {
+		if findings[i].Patch != "" || findings[i].Location == "" {
+			continue
+		}
+		fp, _ := splitLocation(findings[i].Location)
+		if targetSet[fp] {
+			findings[i].Patch = patch
+			return true
+		}
+	}
+	return false
+}
+
+// parseReviewMode is parseReview. It accepts structured JSON replies first and
+// falls back to line-based parsing. When allowPatch is true, a unified diff
+// placed immediately after a finding (or its one-line suggestion), or collected
+// as a trailing diff --git block matching a finding's file, is attached to that
+// finding without polluting output with raw diff advisory lines.
 func parseReviewMode(raw string, allowPatch bool) (findings []Finding, bad []string) {
 	s := cleanMessage(raw)
 	if s == "" || strings.EqualFold(s, "OK") || meansNoIssues(s) && !strings.Contains(s, "[") {
 		return nil, nil
+	}
+	if jf, ok := parseReviewJSON(s, allowPatch); ok {
+		return jf, nil
 	}
 	lines := strings.Split(s, "\n")
 	lastIdx := -1
@@ -195,6 +351,19 @@ func parseReviewMode(raw string, allowPatch bool) (findings []Finding, bad []str
 			afterFix = false
 			if applyfixes.IsUnifiedDiff(patch) {
 				findings[lastIdx].Patch = patch
+			}
+			continue
+		}
+		// Rescue trailing diff --git blocks emitted after blank lines or grouped
+		// at the end of the reply: bind them to matching findings instead of
+		// turning each diff line into an unparsed [?] advisory entry.
+		if allowPatch && len(findings) > 0 && strings.HasPrefix(line, "diff --git ") {
+			patch, next := collectPatch(lines, i)
+			i = next - 1
+			prevWasFinding = false
+			afterFix = false
+			if applyfixes.IsUnifiedDiff(patch) {
+				attachPatchByFile(findings, patch)
 			}
 			continue
 		}

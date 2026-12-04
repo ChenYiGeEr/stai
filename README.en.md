@@ -365,6 +365,11 @@ Every key has a default; the example below is a complete starting point:
 ```toml
 [global]
 lang = "zh-CN"            # UI and AI output language: "zh-CN" or "en"
+ignore_patterns = [       # diff exclude globs; set to [] to disable defaults
+  "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
+  "go.sum", "poetry.lock", "Gemfile.lock", "composer.lock",
+  "*.min.js", "*.min.css",
+]
 
 [provider]
 base_url        = "http://localhost:11434/v1"
@@ -524,7 +529,9 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
 
 ## MCP Server
 
-`stai mcp` exposes one `review_diff` tool over stdio JSON-RPC (input: diff text or `repo_dir`; output: the same structured result as `-format json`), so MCP clients such as Claude Code or Cursor can invoke stai's review as a tool.
+`stai mcp` exposes one read-only `review_diff` tool over stdio JSON-RPC (accepting `diff` text or `repo_dir`, plus optional `base_ref` for branch reviews, `no_cache`, and `no_validate_locations`; it loads the target repository's `.stai.toml` and returns the same structured result as `-format json`), so MCP clients such as Claude Code or Cursor can invoke stai's review as a tool.
+
+> Tip: In CLI mode, `review` / `review-branch` accept `-stats` to print request count, token usage, and elapsed time to stderr (plus live group progress on interactive terminals); `explain` / `split` / `changelog` stream via SSE on TTYs; clipboard and desktop notifications support macOS, Linux, and Windows; `./install.sh` prefers SHA-256-verified prebuilt GitHub Release binaries (pass `--from-source` to force `go install`).
 
 ## Roadmap
 

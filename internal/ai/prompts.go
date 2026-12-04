@@ -14,6 +14,35 @@ func reviewUserLead(en bool) string {
 	return "审查以下暂存 diff:"
 }
 
+const maxManifestFiles = 100
+
+// reviewFileManifestLine renders a compact summary of every file changed across
+// the entire diff so multi-group reviews have cross-file awareness (e.g.
+// seeing sibling platform files like notify_other.go in another group).
+func reviewFileManifestLine(files []string, en bool) string {
+	if len(files) == 0 {
+		return ""
+	}
+	shown := files
+	extra := 0
+	if len(shown) > maxManifestFiles {
+		extra = len(shown) - maxManifestFiles
+		shown = shown[:maxManifestFiles]
+	}
+	list := strings.Join(shown, ", ")
+	if extra > 0 {
+		if en {
+			list += fmt.Sprintf(" (+%d more)", extra)
+		} else {
+			list += fmt.Sprintf(" (其余 %d 个)", extra)
+		}
+	}
+	if en {
+		return fmt.Sprintf("All files changed in this diff (%d total): %s\n", len(files), list)
+	}
+	return fmt.Sprintf("本次改动涉及全部文件(共 %d 个): %s\n", len(files), list)
+}
+
 // reviewRetryFixHint returns the suggest-fixes clause embedded in the retry
 // instruction; empty when fixes are disabled.
 func reviewRetryFixHint(suggestFixes, en bool) string {
@@ -21,9 +50,9 @@ func reviewRetryFixHint(suggestFixes, en bool) string {
 		return ""
 	}
 	if en {
-		return ";if a finding has a suggested fix, output '> Suggested fix: ...' on the line right after it; an optional unified diff may follow that line, starting with diff --git and without a code fence"
+		return " (or output a JSON array of {severity,location,message,suggested_fix,patch} objects, or [] when there are none); in plain text, add '> Suggested fix: ...' on the next line and an optional unified diff starting with diff --git without a code fence"
 	}
-	return ";如某条问题有建议修改,请在该问题下一行输出 '> 建议修改: ...';可在该行之后另起一段以 diff --git 开头的统一 diff,不要代码围栏"
+	return "(或直接输出包含 severity/location/message/suggested_fix/patch 的 JSON 数组,无问题输出 []);纯文本模式下如有建议修改,请在下一行输出 '> 建议修改: ...',可选紧跟以 diff --git 开头的统一 diff 且不要代码围栏"
 }
 
 // reviewRetryLead returns the retry user-message template: %q takes the
@@ -36,15 +65,21 @@ func reviewRetryLead(en bool) string {
 	return "上次输出存在无法解析的行:%q。请重新审查并完整输出全部问题(包括已正确输出的),每条一行,格式为 [high|medium|low] 文件路径:行号 - 问题描述%s;没有问题就只输出 OK。\n\n%s" + reviewUserLead(false) + "\n\n%s%s"
 }
 
-const reviewFixInstruction = `对每条问题,如果改法不明显,请在紧接着的下一行给出具体修改建议,格式为:
+const reviewFixInstruction = `输出格式支持以下两种(优先推荐 JSON 数组以精确绑定补丁):
+方式 A (推荐,结构化 JSON 数组,不要代码围栏,无问题时输出 []):
+[{"severity":"high|medium|low","location":"文件路径:行号","message":"问题描述","suggested_fix":"单行建议修改(可选)","patch":"以 diff --git 开头的合法统一 diff(可选,没有合法 diff 时留空)"}]
+方式 B (纯文本行格式):
+每条问题一行 [HIGH|MEDIUM|LOW] 文件路径:行号 - 问题描述;紧接着下一行给出单行建议修改:
 > 建议修改: <简要说明改哪一行、改成什么,或一段可直接参考的代码片段>
-要求:建议必须是单行文本,不要换行;如需表达多个点,用分号分隔在同一行内。如果改法显而易见(如简单的变量重命名),可以省略建议行。
-如果能给出可直接应用的修改,在建议行之后另起一段统一 diff:以 diff --git 开头,包含 --- / +++ 和 @@ 块,不要代码围栏,不要用空行把 diff 拆开。没有合法统一 diff 时只保留单行建议,不要编造 diff。`
+如能给出可直接应用的修改,紧跟在该条建议行之后(不要空行、不要代码围栏)输出以 diff --git 开头、包含 --- / +++ 和 @@ 的统一 diff;不要把多条问题的 diff 集中堆在末尾。`
 
-const reviewFixInstructionEN = `For each finding, if the fix is not obvious, give a concrete suggestion on the line immediately after it, in the form:
-> Suggested fix: <briefly state which line to change and to what, or a short code snippet to reference>
-Requirements: the suggestion must be a single line — no line breaks; use semicolons to separate multiple points on that one line. Omit the suggestion line when the fix is obvious (e.g. a simple rename).
-When you can offer a change that applies directly, put a unified diff after that suggestion line: start with diff --git, include --- / +++ and @@ hunks, no code fence, and no blank line inside the diff. If you do not have a valid unified diff, keep only the one-line suggestion and do not invent a diff.`
+const reviewFixInstructionEN = `Output format supports either of the following (JSON array is preferred so patches bind reliably):
+Option A (preferred, structured JSON array, no code fence; output [] when there are no issues):
+[{"severity":"high|medium|low","location":"path:line","message":"description","suggested_fix":"one-line suggested fix (optional)","patch":"valid unified diff starting with diff --git (optional; omit or leave empty if unsure)"}]
+Option B (plain text lines):
+One finding per line as [HIGH|MEDIUM|LOW] path:line - description, immediately followed by:
+> Suggested fix: <briefly state which line to change and to what, or a short code snippet>
+When offering a directly applicable patch, place the unified diff (starting with diff --git, including --- / +++ and @@ hunks, no code fence, no blank lines inside) immediately after that finding's suggestion line — do not collect patches at the end of the reply.`
 
 // reviewPrompt assembles the system prompt using the package-level language.
 func reviewPrompt(rules []string, hasGo, suggestFixes bool) string {

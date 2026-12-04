@@ -275,3 +275,38 @@ func TestMCPReviewDiffBaseRefAndNoCache(t *testing.T) {
 		t.Fatalf("expected MCP tool error for flag-like base_ref, got: %s", errOut.String())
 	}
 }
+
+func TestReviewStatsFlag(t *testing.T) {
+	isolateHome(t)
+	repo := initRepo(t)
+	writeRepoFile(t, repo, "main.go", "package main\nfunc main() {}\n")
+	gitRunDir(t, repo, "add", "main.go")
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{
+				"role":    "assistant",
+				"content": "[]",
+			}}},
+			"usage": map[string]int64{
+				"prompt_tokens":     100,
+				"completion_tokens": 50,
+				"total_tokens":      150,
+			},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("STAI_BASE_URL", srv.URL)
+
+	chdir(t, repo)
+	captureNotes(t)
+	stderr := pipeStderr(t)
+	code := runExit(func() { cmdReview([]string{"-no-color", "-no-cache", "-stats", repo}) })
+	if code != 0 {
+		t.Fatalf("cmdReview exited %d, want 0", code)
+	}
+	gotErr := stderr.String()
+	if !strings.Contains(gotErr, "requests=1 tokens=150 (prompt=100, completion=50)") {
+		t.Fatalf("stderr missing stats line, got: %q", gotErr)
+	}
+}

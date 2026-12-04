@@ -281,6 +281,11 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 ```toml
 [global]
 lang = "zh-CN"            # 界面与 AI 输出语言："zh-CN" 或 "en"
+ignore_patterns = [       # diff 默认排除的噪声文件；设为 [] 可关闭默认排除
+  "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "Cargo.lock",
+  "go.sum", "poetry.lock", "Gemfile.lock", "composer.lock",
+  "*.min.js", "*.min.css",
+]
 
 [provider]
 base_url        = "http://localhost:11434/v1"
@@ -435,7 +440,9 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
 
 ## MCP Server
 
-`stai mcp` 以 stdio JSON-RPC 暴露一个 `review_diff` 工具（输入 diff 文本或 `repo_dir`，返回与 `-format json` 相同的结构化结果），可在 Claude Code、Cursor 等 MCP 客户端中把 stai 的审查能力作为工具调用。
+`stai mcp` 以 stdio JSON-RPC 暴露只读的 `review_diff` 工具（支持传入 `diff` 文本或 `repo_dir`，并支持可选参数 `base_ref` 审查分支、`no_cache` 跳过缓存、`no_validate_locations` 跳过行号校验，自动加载目标仓库的 `.stai.toml`，返回与 `-format json` 相同的结构化结果），可在 Claude Code、Cursor 等 MCP 客户端中把 stai 的审查能力作为工具调用。
+
+> 提示：CLI 模式下 `review` / `review-branch` 支持 `-stats` 在 stderr 输出请求次数、token 消耗与耗时，并在交互终端自动显示分组进度；`explain` / `split` / `changelog` 在交互终端支持 SSE 流式输出；剪贴板与通知已支持 macOS / Linux / Windows；`./install.sh` 优先下载预编译二进制并校验 SHA-256（加 `--from-source` 可强制走 `go install`）。
 
 ## 路线图
 

@@ -48,6 +48,7 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 	formatFlag := fs.String("format", "text", "output format: text or json")
 	outputFlag := fs.String("output", "", "write output to file instead of stdout (json format only)")
 	resumeFlag := fs.String("resume", "", "resume an interrupted review by session id")
+	statsFlag := fs.Bool("stats", false, "print token usage and elapsed time to stderr")
 	fs.Parse(args)
 	if *formatFlag != "text" && *formatFlag != "json" {
 		fatal(fmt.Errorf("invalid -format %q (want text or json)", *formatFlag))
@@ -100,9 +101,14 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 			fmt.Fprintf(os.Stderr, "\r\033[K%s", i18n.T("review_progress", completed, total))
 		}
 	}
-	findings, err := generateReviewWithProgress(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag, onProgress)
+	started := time.Now()
+	findings, usage, err := generateReviewDetailed(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag, onProgress)
 	if showedProgress {
 		fmt.Fprint(os.Stderr, "\r\033[K")
+	}
+	if *statsFlag {
+		fmt.Fprintf(os.Stderr, "stai: stats requests=%d tokens=%d (prompt=%d, completion=%d) elapsed=%s\n",
+			usage.Requests, usage.TotalTokens, usage.PromptTokens, usage.CompletionTokens, time.Since(started).Round(time.Millisecond))
 	}
 	syncReviewManifest(cfg, repoDir, command, diff, findings)
 	if code := presentReviewResult(cfg, repoDir, findings, err, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
@@ -154,10 +160,11 @@ func reviewProvider(cfg config.Config) (baseURL, apiKey, model string, temperatu
 // generateReview asks the configured model to review diff. Both the review
 // command and the pre-commit hook use it so provider wiring lives in one place.
 func generateReview(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string) ([]ai.Finding, error) {
-	return generateReviewWithProgress(ctx, cfg, repoDir, diff, noCache, noValidateLocations, resumeID, nil)
+	findings, _, err := generateReviewDetailed(ctx, cfg, repoDir, diff, noCache, noValidateLocations, resumeID, nil)
+	return findings, err
 }
 
-func generateReviewWithProgress(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string, onProgress func(completed, total int)) ([]ai.Finding, error) {
+func generateReviewDetailed(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string, onProgress func(completed, total int)) ([]ai.Finding, ai.TokenUsage, error) {
 	client := newReviewAIClient(cfg)
 
 	repoRoot := ""
@@ -184,7 +191,7 @@ func generateReviewWithProgress(ctx context.Context, cfg config.Config, repoDir 
 		}
 	}
 
-	return client.GenerateReview(ctx, ai.ReviewParams{
+	findings, err := client.GenerateReview(ctx, ai.ReviewParams{
 		Diff:              diff,
 		MaxChars:          cfg.Commit.MaxDiffChars,
 		Retries:           cfg.Commit.Retries,
@@ -208,6 +215,7 @@ func generateReviewWithProgress(ctx context.Context, cfg config.Config, repoDir 
 		Logf:              logf,
 		OnProgress:        onProgress,
 	})
+	return findings, client.Usage(), err
 }
 
 var severityColor = map[string]string{

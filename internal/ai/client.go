@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,19 +45,60 @@ func currentLang() string {
 
 func langIsEnglish() bool { return currentLang() == "en" }
 
+// TokenUsage summarizes cumulative model token consumption across a Client's
+// lifetime. Providers that omit usage fields leave token counts at zero while
+// Requests still reflects completed HTTP calls.
+type TokenUsage struct {
+	PromptTokens     int64
+	CompletionTokens int64
+	TotalTokens      int64
+	Requests         int64
+}
+
 type Client struct {
-	baseURL        string
-	apiKey         string
-	model          string
-	http           *http.Client
-	sessionID      string                           // one per run, so providers can group a conversation
-	Lang           string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
-	Temperature    float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
-	Logf           func(format string, args ...any) // optional debug log; nil means silent
-	OnStreamDelta  func(delta string)               // optional streaming callback for single-shot long-form generators
-	seedWarnOnce   sync.Once                        // warns once per run if the provider ignores seed
-	httpMaxRetries int                              // transient HTTP retries (default defaultHTTPMaxRetries)
-	retryBaseDelay time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
+	baseURL          string
+	apiKey           string
+	model            string
+	http             *http.Client
+	sessionID        string                           // one per run, so providers can group a conversation
+	Lang             string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
+	Temperature      float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
+	Logf             func(format string, args ...any) // optional debug log; nil means silent
+	OnStreamDelta    func(delta string)               // optional streaming callback for single-shot long-form generators
+	seedWarnOnce     sync.Once                        // warns once per run if the provider ignores seed
+	httpMaxRetries   int                              // transient HTTP retries (default defaultHTTPMaxRetries)
+	retryBaseDelay   time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
+	promptTokens     atomic.Int64
+	completionTokens atomic.Int64
+	totalTokens      atomic.Int64
+	requestCount     atomic.Int64
+}
+
+// Usage returns the cumulative token usage observed by this client.
+func (c *Client) Usage() TokenUsage {
+	if c == nil {
+		return TokenUsage{}
+	}
+	return TokenUsage{
+		PromptTokens:     c.promptTokens.Load(),
+		CompletionTokens: c.completionTokens.Load(),
+		TotalTokens:      c.totalTokens.Load(),
+		Requests:         c.requestCount.Load(),
+	}
+}
+
+func (c *Client) recordUsage(u *usagePayload) {
+	c.requestCount.Add(1)
+	if u == nil {
+		return
+	}
+	c.promptTokens.Add(u.PromptTokens)
+	c.completionTokens.Add(u.CompletionTokens)
+	total := u.TotalTokens
+	if total == 0 && (u.PromptTokens > 0 || u.CompletionTokens > 0) {
+		total = u.PromptTokens + u.CompletionTokens
+	}
+	c.totalTokens.Add(total)
 }
 
 const (
@@ -103,12 +145,19 @@ type chatRequest struct {
 	Seed        *int64        `json:"seed,omitempty"`
 }
 
+type usagePayload struct {
+	PromptTokens     int64 `json:"prompt_tokens"`
+	CompletionTokens int64 `json:"completion_tokens"`
+	TotalTokens      int64 `json:"total_tokens"`
+}
+
 type chatResponse struct {
 	Choices []struct {
 		Message chatMessage `json:"message"`
 	} `json:"choices"`
-	SystemFingerprint string `json:"system_fingerprint"`
-	Seed              int64  `json:"seed"`
+	SystemFingerprint string        `json:"system_fingerprint"`
+	Seed              int64         `json:"seed"`
+	Usage             *usagePayload `json:"usage,omitempty"`
 	Error             *struct {
 		Message string `json:"message"`
 	} `json:"error"`
@@ -208,6 +257,7 @@ func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) 
 	if out.Error != nil && out.Error.Message != "" {
 		return "", fmt.Errorf("provider error: %s", out.Error.Message)
 	}
+	c.recordUsage(out.Usage)
 	if seed != nil && *seed != 0 && out.Seed == 0 {
 		c.warnSeedIgnored()
 	}
@@ -378,6 +428,7 @@ func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *i
 
 	ttft := int64(-1)
 	var fullResponse strings.Builder
+	var streamUsage *usagePayload
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 4096), 1<<20) // handle long SSE data lines
 	for scanner.Scan() {
@@ -395,9 +446,13 @@ func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *i
 					Content string `json:"content"`
 				} `json:"delta"`
 			} `json:"choices"`
+			Usage *usagePayload `json:"usage,omitempty"`
 		}
 		if err := json.Unmarshal([]byte(data), &chunk); err != nil {
 			continue
+		}
+		if chunk.Usage != nil {
+			streamUsage = chunk.Usage
 		}
 		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
 			delta := chunk.Choices[0].Delta.Content
@@ -416,6 +471,7 @@ func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *i
 	if ttft < 0 {
 		return "", 0, fmt.Errorf("no content received in stream")
 	}
+	c.recordUsage(streamUsage)
 	return fullResponse.String(), ttft, nil
 }
 
