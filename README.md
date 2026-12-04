@@ -23,14 +23,18 @@ CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查�
 | 功能 | 命令 | 状态 |
 | --- | --- | --- |
 | commit 信息生成 | `stai gen`、`stai hook prepare-commit-msg`、`stai install` | ✅ 可用（M1） |
-| 提交前 review | `stai review`、`stai hook pre-commit`、`stai install` | ✅ 可用（M2） |
-| PR 描述生成 | `stai pr` | ✅ 可用（M3-A） |
+| 提交前/历史 review | `stai review`、`stai review -rev <sha\|range>`、`stai hook pre-commit` | ✅ 可用（M2） |
+| PR 描述生成 | `stai pr`（自动发现并按仓库 PR 模板填充） | ✅ 可用（M3-A） |
 | PR 标题生成 | `stai pr-title` | ✅ 可用（M3-C） |
 | 分支 review | `stai review-branch`、`stai hook pre-push` | ✅ 可用（M3-B） |
 | stash 信息生成 | `stai stash-msg` | ✅ 可用（M3-C） |
-| 文件解释 | `stai explain <file>` | ✅ 可用（M3-C） |
+| 文件/提交解释 | `stai explain <file>`、`stai explain -commit <sha>` | ✅ 可用（M3-C） |
+| 代码考古 | `stai why <file>:<start>[,<end>]` | ✅ 可用 |
 | commit 拆分建议 | `stai split` | ✅ 可用（M3-C） |
+| 分支 squash 信息 | `stai squash-msg [-base <ref>]` | ✅ 可用 |
 | changelog 生成 | `stai changelog [since]` | ✅ 可用（M3-C） |
+| 密钥本地脱敏与告警 | `[security] redact_secrets`（默认开启） | ✅ 可用 |
+| MCP 只读服务 | `stai mcp`（4 个只读工具） | ✅ 可用 |
 | 审查补丁采纳 | `stai apply-fixes` | ✅ 可用 |
 | 配置向导 | `stai config` | ✅ 可用 |
 | 安装诊断 | `stai doctor` | ✅ 可用 |
@@ -54,7 +58,7 @@ stai uninstall                # 移除 install 写入的一切（只删 stai 自
 stai config                   # 重新运行配置向导（旧配置自动备份为 .bak）
 stai config --path            # 打印全局配置文件路径
 stai doctor                   # 诊断安装与运行环境
-stai mcp                      # 以 MCP server (stdio) 暴露 review 能力,供 Claude Code 等 MCP 客户端调用
+stai mcp                      # 以 MCP server (stdio) 暴露 4 个只读工具,供 Claude Code 等 MCP 客户端调用
 ```
 
 `install` 会做以下几件事：
@@ -76,6 +80,8 @@ stai mcp                      # 以 MCP server (stdio) 暴露 review 能力,供 
    - **AI 审查分支**，参数 `review-branch $REPO`，无快捷键；
    - **AI 生成 stash 信息**，参数 `stash-msg $REPO`，无快捷键；
    - **AI 解释选中文件**，参数 `explain -file=$FILE -repo=$REPO`，无快捷键（需选中文件，一次只选一个文件）；
+   - **AI 解释选中提交**，参数 `explain -commit=$SHA -repo=$REPO`，无快捷键（日志右键菜单，一次只选一个提交）；
+   - **AI 审查选中提交**，参数 `review -no-color -rev=$SHA $REPO`，无快捷键（日志右键菜单，不写入补丁清单）；
    - **AI 拆分 commit 建议**，参数 `split -repo=$REPO`，无快捷键；
    - **AI 生成 changelog**，参数 `changelog -repo=$REPO`，无快捷键。
 
@@ -167,8 +173,10 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 `stai review` 还支持：
 
 - `-format json [-output result.json]`：输出结构化结果 `{"complete":bool,"error":string,"findings":[...]}`，供 CI / MCP / 脚本消费；finding 可带可选 `patch`，原有 `complete` / `error` / `severity` / `location` / `message` / `suggested_fix` 仍在。指定 `-output` 时文件存 JSON、stdout 只打印一行摘要；
+- `-rev <sha|range>`：审查指定历史提交（兼容根提交）或提交区间（如 `HEAD~3..HEAD`），不覆盖 `.git/stai-review-fixes.json`；
 - `-resume <id>`：group 失败中断后，会话进度会记录在 `.git/stai-review-sessions.jsonl`（7 天 TTL），失败提示会给出 8 位短 ID，重跑时只审查剩余分组；
-- `-no-cache`、`-no-validate-locations`：单次跳过缓存 / 定位校验。
+- `-no-cache`、`-no-validate-locations`：单次跳过缓存 / 定位校验；
+- **本地密钥扫描与脱敏**：默认开启 `[security] redact_secrets = true`，发往 LLM 前本地脱敏 AWS/GitHub/OpenAI/Slack/私钥/数据库凭证等常见敏感串，并在审查 diff 新增行命中时直接产出确定性 `[HIGH]` 告警（无需依赖模型）。
 
 ### 分支级辅助（M3-A/B/C）
 
@@ -177,7 +185,8 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 执行 **动作 → 自定义操作 → AI 生成 PR 描述**（或按 ⌥P）：
 
 - 读取当前分支相对于 `pre_push.base_ref`（默认 `origin/main`）的 diff；
-- **一次模型调用**同时产出 PR 标题与描述：剪贴板放入"标题行 + 空行 + 描述正文"整块（正文含 `## 摘要`、`## 主要改动` 两节），系统通知副标题即标题行；
+- 自动查找仓库的 PR 模板（`.github/pull_request_template.md`、`.gitlab/merge_request_templates/Default.md` 等，也可在 `[pr] template_path` 显式指定），若存在则保留模板小节标题与检查项并按改动填充，未找到模板时使用默认的 `## 摘要` / `## 主要改动` 结构；
+- **一次模型调用**同时产出 PR 标题与描述：剪贴板放入"标题行 + 空行 + 描述正文"整块，系统通知副标题即标题行；
 - 标题按 Conventional Commits 校验（不合规自动重试），贴到 GitHub/GitLab 时第一行剪进标题栏、其余粘进正文即可。
 
 等价命令行：`stai pr`。只想要一行标题时用 `stai pr-title`。
@@ -224,14 +233,35 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 
 等价命令行：`stai pr-title`。
 
-#### 文件解释（M3-C）
+#### 文件与历史提交解释（M3-C）
 
-在 SourceTree 中选中一个文件（一次只选一个文件），执行 **动作 → 自定义操作 → AI 解释选中文件**：
+在 SourceTree 中选中一个文件（一次只选一个文件），执行 **动作 → 自定义操作 → AI 解释选中文件**，或在提交日志中右键一个提交执行 **AI 解释选中提交**：
 
-- 读取选中文件内容，用 2-5 句话解释其职责、关键结构和注意事项；
-- 复制到剪贴板。
+- 解释文件：读取选中文件内容，用 2-5 句话解释其职责、关键结构和注意事项；
+- 解释提交：读取指定提交的元数据与 diff，概括改动意图、主要变更点与潜在影响；
+- 结果复制到剪贴板，终端交互运行时支持流式输出。
 
-等价命令行：`stai explain <file>`。
+等价命令行：`stai explain <file>`、`stai explain -commit <sha>`。
+
+#### 代码考古（`stai why`）
+
+```bash
+stai why internal/ai/review.go:120,160
+stai why -limit 15 cmd/stai/mcp.go:40
+```
+
+- 基于 `git log -L` 追踪目标文件行号范围的演化历史，总结最初引入原因、关键演进节点与当前实现背后的上下文；
+- 结果支持流式输出并复制到剪贴板。
+
+#### 分支 squash 信息生成（`stai squash-msg`）
+
+```bash
+stai squash-msg                  # 对比 pre_push.base_ref（默认 origin/main）
+stai squash-msg -base main       # 指定对比基线
+```
+
+- 读取当前分支相对基准分支的所有提交记录与合并总 diff，生成一条符合 Conventional Commits 规范的干净提交信息，适用于合入前的 `git rebase -i` / PR Squash Merge；
+- 复制到剪贴板，不修改 git 历史。
 
 #### commit 拆分建议（M3-C）
 
@@ -324,6 +354,13 @@ timeout_seconds = 120
 base_ref = "origin/main"  # PR 描述、分支 review、pre-push hook 的比较基线
 strict = false            # true 时 git push 前审查分支 diff，发现 high 则阻断
 
+[pr]
+# template_path = ""      # 自定义 PR 模板路径（相对仓库根）；留空自动查找 .github/pull_request_template.md 等
+
+[security]
+redact_secrets = true     # 发往 LLM 前本地扫描并脱敏密钥/私钥，并在 review 中报 [HIGH]
+# allow_patterns = []     # 放行的测试/占位密钥正则列表
+
 [notify]
 title    = "stai"
 subtitle = ""  # 留空则随 lang 自动选择中英文默认文案
@@ -376,8 +413,11 @@ path = "~/Library/Logs/stai.log"
 | `review.base_url` / `review.api_key` / `review.model` | 继承 `[provider]` | review 专用模型覆盖，留空继承全局；可让 review 用大模型、gen 用本地快模型 |
 | `review.temperature` | 继承 `provider.temperature` | 仅当 review 模型对 temperature 有限制时设置（如只接受 `1` 的推理模型） |
 | `hook.timeout_seconds` | `120` | 钩子的总超时（秒），对 `prepare-commit-msg`、`pre-commit`、`pre-push` 都生效 |
-| `pre_push.base_ref` | `"origin/main"` | PR 描述、分支 review、pre-push hook 的比较基线 |
+| `pre_push.base_ref` | `"origin/main"` | PR 描述、分支 review、squash-msg、pre-push hook 的比较基线 |
 | `pre_push.strict` | `false` | `true` 时 `git push` 前自动审查分支 diff，发现 high 则阻断 push |
+| `pr.template_path` | `""` | 显式指定 PR 模板路径（相对仓库根，强制校验不越出仓库）；留空则自动探测常见 GitHub/GitLab 模板 |
+| `security.redact_secrets` | `true` | 发往 LLM 前本地扫描并脱敏硬编码密钥/私钥，并在 review 新增行命中时直接产出 `[HIGH]` 告警 |
+| `security.allow_patterns` | `[]` | 放行的测试/占位密钥正则列表（加载配置时预校验合法性） |
 | `notify.title` | `stai` | 系统通知标题 |
 | `notify.subtitle` | `""`（空 = 随 `lang` 自动选择中英文默认文案） | 生成提交信息的通知副标题 |
 | `sourcetree.action_caption` | `AI 生成提交信息` | 生成提交信息动作的菜单名，修改后需重新执行 `stai install` |
@@ -396,6 +436,8 @@ path = "~/Library/Logs/stai.log"
 | `sourcetree.stash_msg_action_caption` | `AI 生成 stash 信息` | stash 信息动作的菜单名 |
 | `sourcetree.pr_title_action_caption` | `AI 生成 PR 标题` | PR 标题动作的菜单名 |
 | `sourcetree.explain_action_caption` | `AI 解释选中文件` | 文件解释动作的菜单名 |
+| `sourcetree.explain_commit_action_caption` | `AI 解释选中提交` | 历史提交解释动作（日志右键 `$SHA`）的菜单名 |
+| `sourcetree.review_commit_action_caption` | `AI 审查选中提交` | 历史提交审查动作（日志右键 `$SHA`）的菜单名 |
 | `sourcetree.split_action_caption` | `AI 拆分 commit 建议` | commit 拆分建议动作的菜单名 |
 | `sourcetree.changelog_action_caption` | `AI 生成 changelog` | changelog 动作的菜单名 |
 | `log.path` | `~/Library/Logs/stai.log` | 诊断日志路径，记录每次 `gen` / `review` / `pr` / 钩子的运行情况和剪贴板结果 |
@@ -409,6 +451,7 @@ path = "~/Library/Logs/stai.log"
 | `STAI_API_KEY` | 覆盖 `provider.api_key` |
 | `STAI_MODEL` | 覆盖 `provider.model` |
 | `STAI_LANG` | 覆盖 `global.lang`（`zh-CN` 或 `en`） |
+| `STAI_REDACT_SECRETS` | 覆盖 `security.redact_secrets`（`0`/`false` 可单次关闭密钥脱敏） |
 | `STAI_DISABLE` | 非空时钩子直接放行，不生成信息 |
 | `NO_COLOR` | 非空时关闭 usage、wizard、doctor 的 ANSI 颜色 |
 
@@ -424,13 +467,14 @@ go run ./cmd/stai help         # 查看命令帮助
 ## 目录结构
 
 ```
-cmd/stai/            CLI 入口与子命令（gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp）
-internal/ai          OpenAI 兼容接口客户端、提交信息/PR 描述/PR 标题/stash 信息/文件解释/拆分建议/changelog 生成、提交前/分支审查（中英双语提示词）、冲突块建议、review 缓存与会话
+cmd/stai/            CLI 入口与子命令（gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / why / split / squash-msg / changelog / mergetool / install / uninstall / config / doctor / mcp）
+internal/ai          OpenAI 兼容接口客户端、提交信息/PR 描述/PR 标题/stash 信息/文件与提交解释/代码考古/拆分建议/squash 信息/changelog 生成、提交前/分支/历史审查、冲突块建议、review 缓存与会话
 internal/applyfixes  审查补丁解析、路径安全校验、清单管理与交互式逐条采纳
 internal/config      分层配置加载
-internal/git         git 命令封装（暂存区 diff、分支 diff、工作树 diff、git log、标签、钩子路径）
+internal/git         git 命令封装（暂存区/分支/工作树/历史区间 diff、PR 模板自动发现、git show、git log -L、标签、钩子路径）
 internal/i18n        CLI 文案中英对照表与语言切换
 internal/mergetool   文本冲突解析、非文本冲突分类拦截与逐块交互会话
+internal/redact      发往 LLM 前的本地密钥扫描、脱敏替换与 diff 新增行确定性检测
 docs/                设计说明（design.md）与切片验收记录（proofs/）
 ```
 
@@ -440,9 +484,14 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
 
 ## MCP Server
 
-`stai mcp` 以 stdio JSON-RPC 暴露只读的 `review_diff` 工具（支持传入 `diff` 文本或 `repo_dir`，并支持可选参数 `base_ref` 审查分支、`no_cache` 跳过缓存、`no_validate_locations` 跳过行号校验，自动加载目标仓库的 `.stai.toml`，返回与 `-format json` 相同的结构化结果），可在 Claude Code、Cursor 等 MCP 客户端中把 stai 的审查能力作为工具调用。
+`stai mcp` 以 stdio JSON-RPC 暴露 4 个严格**只读**工具（绝不修改工作区、暂存区或补丁清单，均自动加载目标仓库的 `.stai.toml` 并执行本地密钥脱敏），供 Claude Code、Cursor 等 MCP 客户端调用：
 
-> 提示：CLI 模式下 `review` / `review-branch` 支持 `-stats` 在 stderr 输出请求次数、token 消耗与耗时，并在交互终端自动显示分组进度；`explain` / `split` / `changelog` 在交互终端支持 SSE 流式输出；剪贴板与通知已支持 macOS / Linux / Windows；`./install.sh` 优先下载预编译二进制并校验 SHA-256（加 `--from-source` 可强制走 `go install`）。
+- `review_diff`：审查 `diff` 文本或 `repo_dir`（暂存区或 `base_ref` 分支 diff），支持 `no_cache`、`no_validate_locations`，返回 `{complete, error, findings[]}`；
+- `generate_commit_message`：从 `diff` 或 `repo_dir` 暂存改动生成 Conventional Commits 提交信息，返回 `{message}`；
+- `generate_pr_description`：从 `diff` 或 `repo_dir` 相对 `base_ref` 的分支改动生成 PR 标题与正文（自动按仓库 PR 模板填充），返回 `{title, body, template_path?}`；
+- `explain_file`：解释仓库内的单个文件（强制校验路径与符号链接不越出仓库根目录），返回 `{file, explanation}`。
+
+> 提示：CLI 模式下 `review` / `review-branch` 支持 `-stats` 在 stderr 输出请求次数、token 消耗与耗时，并在交互终端自动显示分组进度；`explain` / `why` / `split` / `changelog` 在交互终端支持 SSE 流式输出；剪贴板与通知已支持 macOS / Linux / Windows；`./install.sh` 优先下载预编译二进制并校验 SHA-256（加 `--from-source` 可强制走 `go install`）。
 
 ## 路线图
 
@@ -460,4 +509,5 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
   逐文本冲突块提供「解释 + 推荐 + 预览 + 按键选择后写入」的交互界面，macOS 无 TTY 时通过 Terminal.app 回传退出码。
 - **审查补丁采纳**（已完成）：`stai review` / `stai review-branch` 产出可采纳统一 diff 预览与清单，
   `stai apply-fixes` 逐条检查与预览，仅在按 `a` 后写入工作区。
-- **后续切片**（规划顺序见 [docs/design.md](docs/design.md)）：`split --apply` → 三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）→ `auto_apply` → 非文本冲突处理。
+- **安全、历史分析与只读 MCP 工具**（已完成）：发往 LLM 前的本地密钥脱敏与 review 确定性告警（`internal/redact`）、`stai pr` 仓库 PR 模板自动填充、`stai review -rev` / `stai explain -commit`（含 SourceTree 日志 `$SHA` 右键菜单）、`stai why` 代码考古、`stai squash-msg` 合入前 squash 信息生成，以及 4 个只读 MCP 工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）。
+- **后续切片**（规划顺序见 [docs/design.md](docs/design.md)）：`split --apply` → `auto_apply` → 非文本冲突处理。

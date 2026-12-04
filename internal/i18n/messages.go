@@ -206,7 +206,7 @@ var zhCN = map[string]string{
 	"doctor_log_not_writable":        "日志路径不可写: %v",
 	"doctor_config_perms_insecure":   "配置文件权限过宽 (%s)，建议执行: chmod 600 %s",
 	"config_perms_insecure":          "配置文件权限过宽 (%s)，建议执行: chmod 600 %s",
-	"usage_cmd_mcp":                  "以 MCP server 形式暴露 review 能力 (stdio JSON-RPC),供 Claude Code 等 MCP 客户端调用",
+	"usage_cmd_mcp":                  "以 MCP server 形式暴露只读工具 (review_diff / generate_commit_message / generate_pr_description / explain_file),供 Claude Code 等客户端调用",
 
 	// mergetool (text conflicts only)
 	"mergetool_missing_merged":       "必须提供 --merged",
@@ -478,7 +478,7 @@ Disable hooks without uninstalling: STAI_DISABLE=1
 	"doctor_log_not_writable":        "Log path not writable: %v",
 	"doctor_config_perms_insecure":   "Config file permissions too open (%s); run: chmod 600 %s",
 	"config_perms_insecure":          "Config file permissions too open (%s); run: chmod 600 %s",
-	"usage_cmd_mcp":                  "Expose the review capability as an MCP server (stdio JSON-RPC) for MCP clients such as Claude Code",
+	"usage_cmd_mcp":                  "Expose read-only MCP tools (review_diff, generate_commit_message, generate_pr_description, explain_file) over stdio JSON-RPC for MCP clients such as Claude Code",
 
 	"mergetool_missing_merged":       "--merged is required",
 	"mergetool_hunk_header":          "Conflict hunk %d/%d",

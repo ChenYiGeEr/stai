@@ -254,8 +254,14 @@ func TestFixture_mcp_tools_no_write(t *testing.T) {
 	if err := json.Unmarshal(listOut.Bytes(), &listed); err != nil {
 		t.Fatalf("tools/list: %v\n%s", err, listOut.String())
 	}
-	if len(listed.Result.Tools) != 1 || listed.Result.Tools[0].Name != "review_diff" {
-		t.Fatalf("tools = %+v", listed.Result.Tools)
+	wantTools := []string{"review_diff", "generate_commit_message", "generate_pr_description", "explain_file"}
+	if len(listed.Result.Tools) != len(wantTools) {
+		t.Fatalf("tools = %+v, want %v", listed.Result.Tools, wantTools)
+	}
+	for i, want := range wantTools {
+		if listed.Result.Tools[i].Name != want {
+			t.Fatalf("tools[%d] = %q, want %q", i, listed.Result.Tools[i].Name, want)
+		}
 	}
 	forbidden := strings.Split(strings.TrimSpace(string(mustReadFile(t, filepath.Join("testdata", "mcp-tools-no-write", "forbidden.txt")))), "\n")
 	for _, tool := range listed.Result.Tools {

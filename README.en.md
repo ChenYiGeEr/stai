@@ -18,14 +18,18 @@ variable overrides it temporarily.
 | Feature | Command | Status |
 | --- | --- | --- |
 | Commit message generation | `stai gen`, `stai hook prepare-commit-msg`, `stai install` | ✅ Available (M1) |
-| Pre-commit review | `stai review`, `stai hook pre-commit`, `stai install` | ✅ Available (M2) |
-| PR description generation | `stai pr` | ✅ Available (M3-A) |
+| Pre-commit / historical review | `stai review`, `stai review -rev <sha\|range>`, `stai hook pre-commit` | ✅ Available (M2) |
+| PR description generation | `stai pr` (auto-discovers repo PR templates) | ✅ Available (M3-A) |
 | PR title generation | `stai pr-title` | ✅ Available (M3-C) |
 | Branch review | `stai review-branch`, `stai hook pre-push` | ✅ Available (M3-B) |
 | Stash message generation | `stai stash-msg` | ✅ Available (M3-C) |
-| File explanation | `stai explain <file>` | ✅ Available (M3-C) |
+| File / commit explanation | `stai explain <file>`, `stai explain -commit <sha>` | ✅ Available (M3-C) |
+| Code archaeology | `stai why <file>:<start>[,<end>]` | ✅ Available |
 | Commit split suggestion | `stai split` | ✅ Available (M3-C) |
+| Branch squash message | `stai squash-msg [-base <ref>]` | ✅ Available |
 | Changelog generation | `stai changelog [since]` | ✅ Available (M3-C) |
+| Local secret redaction & alerting | `[security] redact_secrets` (enabled by default) | ✅ Available |
+| Read-only MCP server | `stai mcp` (4 read-only tools) | ✅ Available |
 | Review patch adoption | `stai apply-fixes` | ✅ Available |
 | Configuration wizard | `stai config` | ✅ Available |
 | Setup diagnosis | `stai doctor` | ✅ Available |
@@ -51,7 +55,7 @@ stai uninstall                # remove everything install wrote (stai-owned entr
 stai config                   # re-run the config wizard (old config is backed up to .bak)
 stai config --path            # print the global config path
 stai doctor                   # check the stai installation and runtime environment
-stai mcp                      # expose the review capability as an MCP server (stdio) for MCP clients
+stai mcp                      # expose 4 read-only tools as an MCP server (stdio) for MCP clients
 ```
 
 `install` does the following:
@@ -82,6 +86,10 @@ stai mcp                      # expose the review capability as an MCP server (s
    - **AI 生成 stash 信息**, params `stash-msg $REPO`, no shortcut;
    - **AI 解释选中文件**, params `explain -file=$FILE -repo=$REPO`, no
      shortcut (requires a selected file; select one file at a time);
+   - **AI 解释选中提交**, params `explain -commit=$SHA -repo=$REPO`, no
+     shortcut (log context menu; select one commit at a time);
+   - **AI 审查选中提交**, params `review -no-color -rev=$SHA $REPO`, no
+     shortcut (log context menu; does not write a patch manifest);
    - **AI 拆分 commit 建议**, params `split -repo=$REPO`, no shortcut;
    - **AI 生成 changelog**, params `changelog -repo=$REPO`, no shortcut.
 
@@ -223,8 +231,10 @@ this run (exit code 1 on high-severity findings, scriptable).
 `stai review` also supports:
 
 - `-format json [-output result.json]`: structured output `{"complete":bool,"error":string,"findings":[...]}` for CI / MCP / scripts. A finding may include an optional `patch`; `complete`, `error`, `severity`, `location`, `message`, and `suggested_fix` stay. With `-output` the JSON goes to the file and stdout gets a one-line summary;
+- `-rev <sha|range>`: review a historical commit (including root commits) or range (e.g. `HEAD~3..HEAD`) without overwriting `.git/stai-review-fixes.json`;
 - `-resume <id>`: when a group fails, session progress is recorded in `.git/stai-review-sessions.jsonl` (7-day TTL) and the failure message shows an 8-char short ID; re-running with `-resume` reviews only the remaining groups;
-- `-no-cache`, `-no-validate-locations`: skip the cache / location validation for one run.
+- `-no-cache`, `-no-validate-locations`: skip the cache / location validation for one run;
+- **Local secret scanning & redaction**: `[security] redact_secrets = true` by default — scans and redacts common credentials/private keys locally before sending text to the LLM, and emits deterministic `[HIGH]` findings whenever added diff lines contain hardcoded secrets.
 
 ### Branch-level helpers (M3-A/B/C)
 
@@ -234,10 +244,13 @@ Run **Actions → Custom Actions → AI 生成 PR 描述** (or press ⌥P):
 
 - Reads the diff of the current branch against `pre_push.base_ref`
   (default `origin/main`);
+- Auto-discovers repository PR templates (`.github/pull_request_template.md`,
+  `.gitlab/merge_request_templates/Default.md`, etc., or an explicit
+  `[pr] template_path`) and populates their sections and checklists; falls back
+  to `## Summary` and `## Main changes` when no template is present;
 - Produces the PR title and description in a SINGLE model call: the
-  clipboard holds the combined block (title line, blank line, then the body
-  with `## Summary` and `## Main changes`), and the notification subtitle
-  shows the title line;
+  clipboard holds the combined block (title line, blank line, then the body),
+  and the notification subtitle shows the title line;
 - The title is validated as a Conventional Commits subject (auto-retried on
   violation) — cut the first line into the title field and paste the rest as
   the PR body on GitHub/GitLab.
@@ -300,16 +313,42 @@ Run **Actions → Custom Actions → AI 生成 PR 标题**:
 
 CLI equivalent: `stai pr-title`.
 
-#### File explanation (M3-C)
+#### File and commit explanation (M3-C)
 
-Select a single file in SourceTree (one file at a time), then run
-**Actions → Custom Actions → AI 解释选中文件**:
+Select a single file in SourceTree (one file at a time) and run
+**Actions → Custom Actions → AI 解释选中文件**, or right-click a commit in the
+log view and run **AI 解释选中提交**:
 
-- Reads the selected file and explains its responsibility, key structure and
-  caveats in 2-5 sentences;
-- Copies the explanation to the clipboard.
+- File mode: reads the selected file and explains its responsibility, key
+  structure and caveats in 2-5 sentences;
+- Commit mode: reads the commit metadata and diff, summarizing intent, main
+  changes, and potential impact;
+- Copies the explanation to the clipboard (and streams on interactive TTYs).
 
-CLI equivalent: `stai explain <file>`.
+CLI equivalent: `stai explain <file>`, `stai explain -commit <sha>`.
+
+#### Code archaeology (`stai why`)
+
+```bash
+stai why internal/ai/review.go:120,160
+stai why -limit 15 cmd/stai/mcp.go:40
+```
+
+- Uses `git log -L` to trace the evolution of the selected line range and
+  summarizes why the code was introduced and how it evolved;
+- Streams on interactive TTYs and copies the summary to the clipboard.
+
+#### Branch squash message (`stai squash-msg`)
+
+```bash
+stai squash-msg                  # compares against pre_push.base_ref (default origin/main)
+stai squash-msg -base main       # explicit base ref
+```
+
+- Reads all commits and the combined diff on the current branch relative to the
+  base ref, generating a single clean Conventional Commits message suitable for
+  `git rebase -i` or PR squash merges;
+- Copies the result to the clipboard without mutating git history.
 
 #### Commit split suggestion (M3-C)
 
@@ -408,6 +447,13 @@ timeout_seconds = 120
 base_ref = "origin/main"  # comparison baseline for PR descriptions, branch review and the pre-push hook
 strict = false            # true: review the branch diff before git push and block on high findings
 
+[pr]
+# template_path = ""      # explicit PR template path (relative to repo root); empty = auto-discover standard templates
+
+[security]
+redact_secrets = true     # locally scan and redact hardcoded secrets/private keys before LLM calls, and emit [HIGH] in review
+# allow_patterns = []     # regex patterns for allowed test/placeholder secrets
+
 [notify]
 title    = "stai"
 subtitle = ""  # empty = pick the zh/en default text automatically
@@ -464,8 +510,11 @@ you want English menu items.
 | `review.base_url` / `review.api_key` / `review.model` | inherit `[provider]` | Review-only model overrides; lets review use a big model while gen stays on the fast local one |
 | `review.temperature` | inherit `provider.temperature` | Set only when the review model restricts temperature (e.g. reasoning models that accept only `1`) |
 | `hook.timeout_seconds` | `120` | Overall hook timeout (seconds) for `prepare-commit-msg`, `pre-commit` and `pre-push` |
-| `pre_push.base_ref` | `"origin/main"` | Comparison baseline for PR descriptions, branch review and the pre-push hook |
+| `pre_push.base_ref` | `"origin/main"` | Comparison baseline for PR descriptions, branch review, squash-msg, and the pre-push hook |
 | `pre_push.strict` | `false` | `true`: review the branch diff before `git push` and block on high findings |
+| `pr.template_path` | `""` | Explicit PR template path (relative to repo root, symlink-contained); empty auto-discovers standard GitHub/GitLab templates |
+| `security.redact_secrets` | `true` | Locally scan and redact hardcoded secrets/private keys before LLM requests and emit deterministic `[HIGH]` findings on added diff lines |
+| `security.allow_patterns` | `[]` | Regex patterns for allowed test/placeholder secrets (validated at config load time) |
 | `notify.title` | `stai` | System notification title |
 | `notify.subtitle` | `""` (empty = language-dependent default) | Notification subtitle for generated commit messages |
 | `sourcetree.action_caption` | `AI 生成提交信息` | Menu caption of the commit-message action; re-run `stai install` after changing |
@@ -484,6 +533,8 @@ you want English menu items.
 | `sourcetree.stash_msg_action_caption` | `AI 生成 stash 信息` | Menu caption of the stash-message action |
 | `sourcetree.pr_title_action_caption` | `AI 生成 PR 标题` | Menu caption of the PR-title action |
 | `sourcetree.explain_action_caption` | `AI 解释选中文件` | Menu caption of the file-explain action |
+| `sourcetree.explain_commit_action_caption` | `AI 解释选中提交` | Menu caption of the commit-explain log action (`$SHA`) |
+| `sourcetree.review_commit_action_caption` | `AI 审查选中提交` | Menu caption of the commit-review log action (`$SHA`) |
 | `sourcetree.split_action_caption` | `AI 拆分 commit 建议` | Menu caption of the commit-split action |
 | `sourcetree.changelog_action_caption` | `AI 生成 changelog` | Menu caption of the changelog action |
 | `log.path` | `~/Library/Logs/stai.log` | Diagnostic log: every `gen` / `review` / `pr` / hook run and clipboard result |
@@ -499,6 +550,7 @@ want to override.
 | `STAI_API_KEY` | Overrides `provider.api_key` |
 | `STAI_MODEL` | Overrides `provider.model` |
 | `STAI_LANG` | Overrides `global.lang` (`zh-CN` or `en`) |
+| `STAI_REDACT_SECRETS` | Overrides `security.redact_secrets` (`0`/`false` disables local redaction for one run) |
 | `STAI_DISABLE` | When non-empty, hooks pass through without generating anything |
 | `NO_COLOR` | When non-empty, disables ANSI colors in usage, wizard and doctor output |
 
@@ -513,13 +565,14 @@ go run ./cmd/stai help         # command help
 ## Layout
 
 ```
-cmd/stai/            CLI entrypoint and subcommands (gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / split / changelog / mergetool / install / uninstall / config / doctor / mcp)
-internal/ai          OpenAI-compatible client; commit/PR-title/PR-description/stash/explain/split/changelog generation, staged/branch review (bilingual prompts), merge-hunk advice, review cache and sessions
+cmd/stai/            CLI entrypoint and subcommands (gen / hook / review / review-branch / apply-fixes / pr / pr-title / stash-msg / explain / why / split / squash-msg / changelog / mergetool / install / uninstall / config / doctor / mcp)
+internal/ai          OpenAI-compatible client; commit/PR/stash/explain/why/split/squash-msg/changelog generation, staged/branch/historical review, merge-hunk advice, review cache and sessions
 internal/applyfixes  review patch parsing, path safety validation, manifest handling and per-entry interactive adoption
 internal/config      layered configuration loading
-internal/git         git command wrappers (staged diff, branch diff, working-tree diff, git log, tags, hook paths)
+internal/git         git command wrappers (staged/branch/worktree/rev diffs, PR template discovery, git show, git log -L, tags, hook paths)
 internal/i18n        zh/en CLI string tables and language switching
 internal/mergetool   text conflict parsing, non-text conflict rejection and per-hunk interactive session
+internal/redact      local secret scanning, redaction before LLM calls, and deterministic added-line findings
 docs/                design notes (design.md) and slice proofs (proofs/)
 ```
 
@@ -529,9 +582,14 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
 
 ## MCP Server
 
-`stai mcp` exposes one read-only `review_diff` tool over stdio JSON-RPC (accepting `diff` text or `repo_dir`, plus optional `base_ref` for branch reviews, `no_cache`, and `no_validate_locations`; it loads the target repository's `.stai.toml` and returns the same structured result as `-format json`), so MCP clients such as Claude Code or Cursor can invoke stai's review as a tool.
+`stai mcp` exposes four strictly **read-only** tools over stdio JSON-RPC (never modifying the worktree, index, or patch manifest; each loads the target repository's `.stai.toml` and applies local secret redaction) for MCP clients such as Claude Code or Cursor:
 
-> Tip: In CLI mode, `review` / `review-branch` accept `-stats` to print request count, token usage, and elapsed time to stderr (plus live group progress on interactive terminals); `explain` / `split` / `changelog` stream via SSE on TTYs; clipboard and desktop notifications support macOS, Linux, and Windows; `./install.sh` prefers SHA-256-verified prebuilt GitHub Release binaries (pass `--from-source` to force `go install`).
+- `review_diff`: review `diff` text or a `repo_dir` (staged changes, or branch changes with `base_ref`), with optional `no_cache` and `no_validate_locations`; returns `{complete, error, findings[]}`;
+- `generate_commit_message`: generate a Conventional Commits message from `diff` or staged changes in `repo_dir`; returns `{message}`;
+- `generate_pr_description`: generate a PR title and markdown description from `diff` or branch changes in `repo_dir` (auto-discovering any repository PR template); returns `{title, body, template_path?}`;
+- `explain_file`: explain a single file inside `repo_dir` (strictly enforcing repo containment and symlink checks); returns `{file, explanation}`.
+
+> Tip: In CLI mode, `review` / `review-branch` accept `-stats` to print request count, token usage, and elapsed time to stderr (plus live group progress on interactive terminals); `explain` / `why` / `split` / `changelog` stream via SSE on TTYs; clipboard and desktop notifications support macOS, Linux, and Windows; `./install.sh` prefers SHA-256-verified prebuilt GitHub Release binaries (pass `--from-source` to force `go install`).
 
 ## Roadmap
 
@@ -558,7 +616,12 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
 - **Review patch adoption** (done): `stai review` / `stai review-branch` emit
   adoptable unified diff previews and a patch manifest; `stai apply-fixes`
   checks and previews each patch and writes only after pressing `a`.
+- **Security, history tools, and read-only MCP suite** (done): local secret
+  scanning/redaction and deterministic review alerts (`internal/redact`),
+  automatic PR template discovery in `stai pr`, historical `stai review -rev`
+  and `stai explain -commit` (with SourceTree `$SHA` log actions), code
+  archaeology (`stai why`), branch squash messages (`stai squash-msg`), and four
+  read-only MCP tools (`review_diff`, `generate_commit_message`,
+  `generate_pr_description`, `explain_file`).
 - **Upcoming slices** (approved order in [docs/design.md](docs/design.md)):
-  `split --apply` → three read-only MCP tools (`generate_commit_message`,
-  `generate_pr_description`, `explain_file`) → `auto_apply` → non-text conflict
-  handling.
+  `split --apply` → `auto_apply` → non-text conflict handling.

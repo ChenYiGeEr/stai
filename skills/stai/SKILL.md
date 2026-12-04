@@ -58,6 +58,29 @@ Agent-useful flags:
   parse or fix findings programmatically.
 - `--no-cache` — bypass the local result cache; use when the user suspects a time-out or the findings look out of sync.
 - `--no-color` — strip ANSI escapes; use when capturing output to a file.
+- `--rev <sha|range>` — review a historical commit (including root commits) or commit range (e.g. `HEAD~3..HEAD`) without touching `.git/stai-review-fixes.json`.
+- `--stats` (or `-stats`) — print request count, token usage, and elapsed time to stderr.
+
+### Agent-driven pre-commit loop (review → fix → verify → gen)
+
+When the user asks you to "review, fix issues, and prepare a commit", drive the
+loop yourself rather than expecting a blind CLI loop:
+
+1. **Stage only intended files** — never blindly run `git add -u` over unrelated
+   unstaged changes without checking `git status` first.
+2. **Review** — run `stai review --no-color --no-cache <repo>` (or `--format json --output <file>`),
+   or call the MCP `review_diff` tool (`repo_dir`, optional `base_ref`, `no_cache`, `no_validate_locations`).
+3. **Triage with full repo context** — read the surrounding files before editing
+   so you catch false positives and verify fixes against real callers/types.
+4. **Fix & verify** — apply fixes for real findings (with user confirmation
+   when intent or behavior is ambiguous), run the repo's test/lint suite, and
+   re-stage the fixed files.
+5. **Bound retries** — re-run `stai review` only if non-trivial fixes were made;
+   stop after at most 3 rounds (or immediately if findings stop decreasing) to
+   avoid burning tokens.
+6. **Draft commit message** — run `stai gen <repo>` (which prints the message
+   and copies it to the clipboard). Only run `git commit` / `git push` when the
+   user explicitly asked you to.
 
 ### Review the whole branch before pushing / opening a PR
 
@@ -74,11 +97,12 @@ Reviews the diff of the current branch against `pre_push.base_ref`
 stai pr <repo>
 ```
 
-Reads the branch diff against `pre_push.base_ref` and produces a Conventional
-Commits-compliant title on line 1, then an empty line, then the description
-(sections `## 摘要` / `## 主要改动` when the output language is Chinese).
-The full block is also copied to the clipboard — line 1 goes into the PR title
-field, the rest into the body. For just the title: `stai pr-title <repo>`.
+Reads the branch diff against `pre_push.base_ref`, automatically discovers any
+repository PR template (`.github/pull_request_template.md`, etc., or `[pr] template_path`),
+and produces a Conventional Commits-compliant title on line 1, then an empty line,
+then the populated description (defaulting to `## 摘要` / `## 主要改动` when no
+template exists). The full block is also copied to the clipboard — line 1 goes
+into the PR title field, the rest into the body. For just the title: `stai pr-title <repo>`.
 
 If `stai pr` fails because `origin/main` (the default `pre_push.base_ref`) does
 not exist, override the base ref for this repo by creating a `.stai.toml` file
@@ -134,9 +158,13 @@ fallback, and remove it immediately after the stai command finishes.
 
 ## Adjacent commands (mention only when relevant)
 
+- `stai mcp` — stdio JSON-RPC server exposing 4 strictly read-only tools: `review_diff`, `generate_commit_message`, `generate_pr_description`, and `explain_file` (each loads the target repo's `.stai.toml` and applies local secret redaction).
+- `stai why [-repo <r>] [-limit <n>] <file>:<start>[,<end>]` — code archaeology via `git log -L`, summarizing why the selected lines were introduced and evolved.
+- `stai squash-msg [-base <ref>] [repo]` — summarize a branch's commit log and combined diff into one clean Conventional Commits message for rebase squash / PR squash merge.
+- `stai explain -commit=<sha> -repo=<r>` — explain a single historical commit (or `-file=<f>` for a file).
 - `stai apply-fixes [repo]` (`--dry-run` supported) — interactively check, preview, and apply adoptable patches from `.git/stai-review-fixes.json` (requires a TTY and explicit `a` confirmation per patch; never run non-interactively to auto-write).
 - `stai mergetool --base <B> --local <L> --remote <R> --merged <M>` — interactive per-hunk text conflict resolver wired into `git mergetool` (writes `$MERGED` only after explicit key choices).
 - `stai split <repo>` — suggest how to split the staged diff into logical commits.
 - `stai stash-msg <repo>` — one-line stash message from the working-tree diff.
-- `stai explain -file=<f> -repo=<r>` — 2-5 sentence explanation of a file.
 - `stai changelog [since]` — categorized changelog since a tag/ref.
+- Local secret redaction (`[security] redact_secrets = true` by default) automatically scrubs secrets before LLM calls and flags added secrets as `[HIGH]` in reviews (`STAI_REDACT_SECRETS=0` disables for one run).
