@@ -9,14 +9,6 @@ import (
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
-// notifyScript is the existing notification channel: osascript
-// `display notification`, no buttons, and it does not take focus.
-// Success and failure of custom actions, and the prepare-commit-msg
-// after-the-fact note, all use this script. There is no second channel.
-const notifyScript = `on run argv
-	display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)
-end run`
-
 func notifyOS(title, subtitle, body string) {
 	cmd := utf8Cmd("osascript", "-e", notifyScript, "--", body, title, subtitle)
 	_ = cmd.Run()

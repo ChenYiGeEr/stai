@@ -262,4 +262,11 @@ func TestDiffDirExclude(t *testing.T) {
 			t.Errorf("branch diff should have excluded %s:\n%s", banned, branch)
 		}
 	}
+
+	if _, err := BranchDiffDirExclude(dir, "--output=/tmp/evil", nil); err == nil {
+		t.Fatal("expected flag-like baseRef to be rejected")
+	}
+	if _, err := LogRangeDir("--all", "HEAD", dir); err == nil {
+		t.Fatal("expected flag-like since ref to be rejected")
+	}
 }

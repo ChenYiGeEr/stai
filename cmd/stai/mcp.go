@@ -160,12 +160,12 @@ func okResp(req mcpRequest, result any) mcpResponse {
 	return mcpResponse{JSONRPC: "2.0", ID: req.ID, Result: result}
 }
 
-// reviewDiffTool describes the single tool the server exposes.
+// reviewDiffTool describes the single read-only tool the server exposes.
 func reviewDiffTool() map[string]any {
 	return map[string]any{
 		"name": "review_diff",
 		"description": "Review a git diff with stai's AI review. " +
-			"Pass the diff text directly, or a repo_dir to review its staged changes. " +
+			"Pass diff text directly, or a repo_dir to review its staged changes (or branch changes when base_ref is set). " +
 			"Returns {complete, error, findings[]}.",
 		"inputSchema": map[string]any{
 			"type": "object",
@@ -176,7 +176,19 @@ func reviewDiffTool() map[string]any {
 				},
 				"repo_dir": map[string]any{
 					"type":        "string",
-					"description": "Repository path whose staged changes should be reviewed. Optional when diff is given.",
+					"description": "Repository path whose staged (or branch) changes should be reviewed. Optional when diff is given.",
+				},
+				"base_ref": map[string]any{
+					"type":        "string",
+					"description": "Optional git base ref (e.g. origin/main) to review the branch diff instead of staged changes.",
+				},
+				"no_cache": map[string]any{
+					"type":        "boolean",
+					"description": "When true, bypass the local review result cache.",
+				},
+				"no_validate_locations": map[string]any{
+					"type":        "boolean",
+					"description": "When true, skip verifying finding file/line locations against the diff.",
 				},
 			},
 		},
@@ -198,8 +210,11 @@ func callTool(cfg config.Config, ctx context.Context, req mcpRequest) mcpRespons
 		return toolErrResp(req, "unknown tool: "+params.Name)
 	}
 	var args struct {
-		Diff    string `json:"diff"`
-		RepoDir string `json:"repo_dir"`
+		Diff                string `json:"diff"`
+		RepoDir             string `json:"repo_dir"`
+		BaseRef             string `json:"base_ref"`
+		NoCache             bool   `json:"no_cache"`
+		NoValidateLocations bool   `json:"no_validate_locations"`
 	}
 	if len(params.Arguments) > 0 {
 		if err := json.Unmarshal(params.Arguments, &args); err != nil {
@@ -223,7 +238,12 @@ func callTool(cfg config.Config, ctx context.Context, req mcpRequest) mcpRespons
 	diff := []byte(args.Diff)
 	if len(bytes.TrimSpace(diff)) == 0 {
 		var err error
-		if args.RepoDir != "" {
+		if args.BaseRef != "" {
+			if strings.HasPrefix(strings.TrimSpace(args.BaseRef), "-") {
+				return toolErrResp(req, "invalid base_ref: must not start with '-'")
+			}
+			diff, err = git.BranchDiffDirExclude(repoDir, args.BaseRef, effectiveCfg.Global.IgnorePatterns)
+		} else if args.RepoDir != "" {
 			diff, err = git.StagedDiffDirExclude(repoDir, effectiveCfg.Global.IgnorePatterns)
 		} else {
 			diff, err = git.StagedDiffDirExclude("", effectiveCfg.Global.IgnorePatterns)
@@ -236,7 +256,7 @@ func callTool(cfg config.Config, ctx context.Context, req mcpRequest) mcpRespons
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
 
-	findings, err := generateReview(ctx, effectiveCfg, repoDir, diff, false, false, "")
+	findings, err := generateReview(ctx, effectiveCfg, repoDir, diff, args.NoCache, args.NoValidateLocations, "")
 	out := buildReviewJSONOutput(findings, err)
 	b, jerr := json.MarshalIndent(out, "", "  ")
 	if jerr != nil {

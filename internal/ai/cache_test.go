@@ -310,3 +310,17 @@ func TestLoadReviewCacheManyEntries(t *testing.T) {
 		t.Fatalf("loaded %d entries, want %d", len(loaded), count)
 	}
 }
+
+func TestFindCachedReviewEmptyFindingsIsHit(t *testing.T) {
+	entries := []reviewCacheEntry{{Key: "ok-key", Findings: nil, Timestamp: time.Now()}}
+	got := FindCachedReview(entries, "ok-key")
+	if got == nil {
+		t.Fatal("FindCachedReview returned nil for an OK (0-finding) cache hit")
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %d findings, want 0", len(got))
+	}
+	if miss := FindCachedReview(entries, "missing"); miss != nil {
+		t.Fatalf("expected nil on cache miss, got %#v", miss)
+	}
+}

@@ -5,6 +5,13 @@ import (
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
+// notifyScript is the macOS notification channel: osascript
+// `display notification`, no buttons, and it does not take focus.
+// Kept in notify.go so cross-platform tests can verify its invariants.
+const notifyScript = `on run argv
+	display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)
+end run`
+
 // notifyFn is the notification sink. Tests replace it; production calls notify.
 var notifyFn = notify
 

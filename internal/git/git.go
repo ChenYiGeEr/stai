@@ -64,6 +64,9 @@ func BranchDiffDirExclude(dir, baseRef string, exclude []string) ([]byte, error)
 	if baseRef == "" {
 		baseRef = "origin/main"
 	}
+	if strings.HasPrefix(baseRef, "-") {
+		return nil, fmt.Errorf("git diff: invalid base ref %q", baseRef)
+	}
 	return runGitDiff(dir, []string{"diff", "--merge-base", baseRef, "HEAD", "--no-ext-diff", "--no-color"}, exclude)
 }
 
@@ -173,6 +176,9 @@ func LogRange(since, until string) ([]byte, error) {
 func LogRangeDir(since, until, dir string) ([]byte, error) {
 	if until == "" {
 		return nil, errors.New("until ref must not be empty")
+	}
+	if strings.HasPrefix(since, "-") || strings.HasPrefix(until, "-") {
+		return nil, fmt.Errorf("git log: invalid ref range %q..%q", since, until)
 	}
 	ref := until
 	if since != "" {

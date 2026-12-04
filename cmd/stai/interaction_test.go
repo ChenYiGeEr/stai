@@ -86,7 +86,7 @@ func pipeStderr(t *testing.T) *stderrCapture {
 		close(cap.done)
 	}()
 	t.Cleanup(func() {
-		cap.String()
+		_ = cap.String()
 		_ = r.Close()
 	})
 	return cap

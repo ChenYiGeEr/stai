@@ -186,3 +186,92 @@ func mustJSONString(t *testing.T, s string) string {
 	}
 	return string(b)
 }
+
+func TestMCPReviewDiffBaseRefAndNoCache(t *testing.T) {
+	isolateHome(t)
+
+	repo := initRepo(t)
+	writeRepoFile(t, repo, "base.go", "package main\nfunc base() {}\n")
+	gitRunDir(t, repo, "add", "base.go")
+	gitRunDir(t, repo, "commit", "-m", "base")
+	gitRunDir(t, repo, "checkout", "-b", "feat")
+	writeRepoFile(t, repo, "feat.go", "package main\nfunc feat() {}\n")
+	gitRunDir(t, repo, "add", "feat.go")
+	gitRunDir(t, repo, "commit", "-m", "feat")
+
+	var mu sync.Mutex
+	var calls int
+	var lastPrompt string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct {
+				Content string `json:"content"`
+			} `json:"messages"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		calls++
+		lastPrompt = ""
+		for _, m := range req.Messages {
+			lastPrompt += m.Content + "\n"
+		}
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{"message": map[string]string{
+				"role":    "assistant",
+				"content": "OK",
+			}}},
+		})
+	}))
+	defer srv.Close()
+	t.Setenv("STAI_BASE_URL", srv.URL)
+
+	chdir(t, repo)
+	cfg := loadConfig()
+
+	callMCP := func(noCache bool) {
+		t.Helper()
+		var out bytes.Buffer
+		w := bufio.NewWriter(&out)
+		noCacheStr := "false"
+		if noCache {
+			noCacheStr = "true"
+		}
+		req := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"review_diff","arguments":{"repo_dir":` +
+			mustJSONString(t, repo) + `,"base_ref":"main","no_cache":` + noCacheStr + `}}}`
+		if err := handleMCPLine(cfg, context.Background(), w, req); err != nil {
+			t.Fatalf("handleMCPLine: %v", err)
+		}
+		if strings.Contains(out.String(), `"isError":true`) {
+			t.Fatalf("unexpected MCP error: %s", out.String())
+		}
+	}
+
+	// First call caches the branch review; second call hits cache; third call with no_cache=true hits provider again.
+	callMCP(false)
+	callMCP(false)
+	callMCP(true)
+
+	mu.Lock()
+	gotCalls := calls
+	gotPrompt := lastPrompt
+	mu.Unlock()
+	if !strings.Contains(gotPrompt, "feat.go") {
+		t.Errorf("branch review via base_ref did not include feat.go:\n%s", gotPrompt)
+	}
+	if gotCalls != 2 {
+		t.Errorf("provider calls = %d, want 2 (1st miss, 2nd cache hit, 3rd no_cache bypass)", gotCalls)
+	}
+
+	// Flag-like base_ref must be rejected to prevent git option injection.
+	var errOut bytes.Buffer
+	w := bufio.NewWriter(&errOut)
+	badReq := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"review_diff","arguments":{"repo_dir":` +
+		mustJSONString(t, repo) + `,"base_ref":"--output=/tmp/stai-evil"}}}`
+	if err := handleMCPLine(cfg, context.Background(), w, badReq); err != nil {
+		t.Fatalf("handleMCPLine bad base_ref: %v", err)
+	}
+	if !strings.Contains(errOut.String(), `"isError":true`) {
+		t.Fatalf("expected MCP tool error for flag-like base_ref, got: %s", errOut.String())
+	}
+}

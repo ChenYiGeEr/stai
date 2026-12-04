@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -31,6 +32,9 @@ type processFixture struct {
 }
 
 func TestInstallDoctorProcessNameFixtures(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("SourceTree process detection is macOS-only")
+	}
 	ids := []string{
 		"install-doctor-process-name-sourcetree",
 		"install-doctor-process-name-legacy-SourceTree",
@@ -133,6 +137,9 @@ func runProcessNameFixture(t *testing.T, fx processFixture) {
 }
 
 func TestSourceTreeDetectRejectsInexactNames(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("SourceTree process detection is macOS-only")
+	}
 	startNamedSleep(t, "sourcetree")
 	startNamedSleep(t, "SourcetreeX")
 	for _, name := range []string{"Sourcetree", "SourceTree"} {
@@ -269,7 +276,7 @@ func pipeStdout(t *testing.T) *stdoutCapture {
 		close(cap.done)
 	}()
 	t.Cleanup(func() {
-		cap.String()
+		_ = cap.String()
 		_ = r.Close()
 	})
 	return cap

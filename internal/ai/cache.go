@@ -529,10 +529,15 @@ func CompactReviewCache(entries []reviewCacheEntry) []reviewCacheEntry {
 }
 
 // FindCachedReview returns a matching cached review, or nil if none.
+// A cached entry with zero findings ("OK") returns a non-nil empty slice so
+// callers can distinguish a clean cache hit from a cache miss.
 // The returned slice is a copy; callers may modify it without affecting cache.
 func FindCachedReview(entries []reviewCacheEntry, key string) []Finding {
 	for _, e := range entries {
 		if e.Key == key {
+			if len(e.Findings) == 0 {
+				return []Finding{}
+			}
 			return append([]Finding(nil), e.Findings...)
 		}
 	}
