@@ -233,7 +233,7 @@ func (c *Client) GenerateExplanation(ctx context.Context, cfg config.Commit, pat
 		{Role: "system", Content: explainSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", explainUserLead(path, en), body, truncated)},
 	}
-	raw, err := c.chat(ctx, messages, nil)
+	raw, err := c.chatText(ctx, messages)
 	if err != nil {
 		return "", err
 	}
@@ -256,7 +256,7 @@ func (c *Client) GenerateSplitSuggestion(ctx context.Context, cfg config.Commit,
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s\n\n%s%s",
 			diffStatsLine(files, changedLines, en), splitUserLead(en), body, truncated)},
 	}
-	raw, err := c.chat(ctx, messages, nil)
+	raw, err := c.chatText(ctx, messages)
 	if err != nil {
 		return "", err
 	}
@@ -276,7 +276,7 @@ func (c *Client) GenerateChangelog(ctx context.Context, cfg config.Commit, input
 		{Role: "system", Content: changelogSystemPrompt(cfg, en)},
 		{Role: "user", Content: fmt.Sprintf("%s\n\n%s%s", changelogUserLead(en), input, truncated)},
 	}
-	raw, err := c.chat(ctx, messages, nil)
+	raw, err := c.chatText(ctx, messages)
 	if err != nil {
 		return "", err
 	}

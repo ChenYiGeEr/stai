@@ -1457,6 +1457,7 @@ func TestBundleKey(t *testing.T) {
 		{[]string{"src/util_test.go"}, "src/\x00util.go"},
 		{[]string{"src/util.go"}, "src/\x00util.go"},
 		{[]string{"term_darwin.go"}, "\x00term.go"},
+		{[]string{"term_other.go"}, "\x00term.go"},
 	}
 	for _, c := range cases {
 		if got := bundleKey(c.paths); got != c.want {
@@ -1702,5 +1703,158 @@ index 1111..2222 100644
 	got := ranges["src/calc.go"]
 	if len(got) != 2 || got[0] != [2]int{1, 3} || got[1] != [2]int{11, 12} {
 		t.Errorf("src/calc.go ranges = %v, want [[1 3] [11 12]]", got)
+	}
+}
+
+func TestChatStreamAndGeneratorStreaming(t *testing.T) {
+	var attempts atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if attempts.Add(1) == 1 {
+			http.Error(w, "busy", http.StatusServiceUnavailable)
+			return
+		}
+		var req chatRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		if !req.Stream {
+			t.Errorf("expected stream=true")
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data:{\"choices\":[{\"delta\":{\"content\":\"world\"}}]}\n\n")
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	c.retryBaseDelay = time.Millisecond
+	var deltas []string
+	c.OnStreamDelta = func(delta string) {
+		deltas = append(deltas, delta)
+	}
+	got, err := c.GenerateExplanation(context.Background(), testCommit(), "a.go", []byte("package a\n"))
+	if err != nil {
+		t.Fatalf("GenerateExplanation streaming: %v", err)
+	}
+	if got != "Hello world" {
+		t.Errorf("got %q, want %q", got, "Hello world")
+	}
+	if len(deltas) != 2 || deltas[0] != "Hello " || deltas[1] != "world" {
+		t.Errorf("deltas = %#v, want [\"Hello \", \"world\"]", deltas)
+	}
+	if attempts.Load() != 2 {
+		t.Errorf("attempts = %d, want 2 (1 retry before stream started)", attempts.Load())
+	}
+}
+
+func TestGenerateReviewOnProgress(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(reply("OK"))
+	}))
+	defer srv.Close()
+
+	var diffBuf bytes.Buffer
+	for i := 1; i <= 4; i++ {
+		fmt.Fprintf(&diffBuf, "diff --git a/p%d.go b/p%d.go\n--- a/p%d.go\n+++ b/p%d.go\n@@ -1 +1,2 @@\n package p\n+// %d\n", i, i, i, i, i)
+	}
+
+	var events [][2]int
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	_, err := c.GenerateReview(context.Background(), ReviewParams{
+		Diff:          diffBuf.Bytes(),
+		GroupMaxLines: 1,
+		Concurrency:   3,
+		OnProgress: func(completed, total int) {
+			events = append(events, [2]int{completed, total})
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateReview: %v", err)
+	}
+	if len(events) < 2 {
+		t.Fatalf("expected multiple progress events, got %v", events)
+	}
+	for i, ev := range events {
+		if ev[1] != 4 {
+			t.Errorf("event %d total = %d, want 4", i, ev[1])
+		}
+		if i > 0 && ev[0] < events[i-1][0] {
+			t.Errorf("progress regressed: %v", events)
+		}
+	}
+	if last := events[len(events)-1]; last != [2]int{4, 4} {
+		t.Errorf("final progress = %v, want [4 4]", last)
+	}
+}
+
+func TestSplitLargeFileChunkAndGroupDiffWithLimit(t *testing.T) {
+	header := "diff --git a/big.go b/big.go\nindex 1111..2222 100644\n--- a/big.go\n+++ b/big.go\n"
+	h1 := "@@ -1,1 +1,2 @@\n package big\n+" + strings.Repeat("a", 80) + "\n"
+	h2 := "@@ -20,1 +21,2 @@\n func f2() {}\n+" + strings.Repeat("b", 80) + "\n"
+	h3 := "@@ -40,1 +42,2 @@\n func f3() {}\n+" + strings.Repeat("c", 80) + "\n"
+	diff := []byte(header + h1 + h2 + h3)
+
+	// maxChars fits header + 1 hunk (~190 bytes), so 3 hunks split into 3 sub-chunks.
+	groups := groupDiffWithLimit(diff, 1000, 220)
+	if len(groups) != 3 {
+		t.Fatalf("got %d groups, want 3", len(groups))
+	}
+	for i, g := range groups {
+		if !bytes.HasPrefix(g, []byte("diff --git a/big.go b/big.go\n")) {
+			t.Errorf("group %d missing file header: %q", i, g)
+		}
+		paths := diffFilePaths(g)
+		if len(paths) != 1 || paths[0] != "big.go" {
+			t.Errorf("group %d diffFilePaths = %v, want [big.go]", i, paths)
+		}
+	}
+	if !bytes.Contains(groups[0], []byte("aaaa")) ||
+		!bytes.Contains(groups[1], []byte("bbbb")) ||
+		!bytes.Contains(groups[2], []byte("cccc")) {
+		t.Errorf("hunk bodies did not land in expected sub-chunks")
+	}
+}
+
+func TestDiffLanguagesAndMultiLangChecklist(t *testing.T) {
+	diff := []byte(`diff --git a/web/app.tsx b/web/app.tsx
++++ b/web/app.tsx
+@@ -1 +1 @@
++export const x = 1
+diff --git a/ml/train.py b/ml/train.py
++++ b/ml/train.py
+@@ -1 +1 @@
++def run(): pass
+diff --git a/core/lib.rs b/core/lib.rs
++++ b/core/lib.rs
+@@ -1 +1 @@
++pub fn f() {}
+diff --git a/svc/App.kt b/svc/App.kt
++++ b/svc/App.kt
+@@ -1 +1 @@
++fun main() {}
+`)
+	langs := diffLanguages(diff)
+	want := []string{"js", "py", "rs", "jvm"}
+	if len(langs) != len(want) {
+		t.Fatalf("diffLanguages = %v, want %v", langs, want)
+	}
+	for i := range want {
+		if langs[i] != want[i] {
+			t.Errorf("langs[%d] = %q, want %q", i, langs[i], want[i])
+		}
+	}
+
+	promptZH := reviewPromptForLangs(nil, langs, false, false)
+	for _, needle := range []string{"JS/TS 专项关注点", "Python 专项关注点", "Rust 专项关注点", "Java/Kotlin 专项关注点"} {
+		if !strings.Contains(promptZH, needle) {
+			t.Errorf("zh prompt missing %q", needle)
+		}
+	}
+	promptEN := reviewPromptForLangs(nil, langs, false, true)
+	for _, needle := range []string{"JS/TS-specific focus", "Python-specific focus", "Rust-specific focus", "Java/Kotlin-specific focus"} {
+		if !strings.Contains(promptEN, needle) {
+			t.Errorf("en prompt missing %q", needle)
+		}
 	}
 }

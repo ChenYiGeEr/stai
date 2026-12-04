@@ -53,6 +53,7 @@ type Client struct {
 	Lang           string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
 	Temperature    float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
 	Logf           func(format string, args ...any) // optional debug log; nil means silent
+	OnStreamDelta  func(delta string)               // optional streaming callback for single-shot long-form generators
 	seedWarnOnce   sync.Once                        // warns once per run if the provider ignores seed
 	httpMaxRetries int                              // transient HTTP retries (default defaultHTTPMaxRetries)
 	retryBaseDelay time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
@@ -280,58 +281,111 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// ChatTTFT sends a streaming request and returns the time to first token (TTFT)
-// in milliseconds, along with the full response. Uses a minimal test prompt.
-func (c *Client) ChatTTFT(ctx context.Context) (int64, string, error) {
-	messages := []chatMessage{
-		{Role: "user", Content: "Reply with exactly: ok"},
+// chatText uses streaming when Client.OnStreamDelta is configured and falls
+// back to a standard non-streaming chat request otherwise. Only single-shot
+// generators without validation retries should use this so partial unvalidated
+// text is never printed before a retry.
+func (c *Client) chatText(ctx context.Context, messages []chatMessage) (string, error) {
+	if c.OnStreamDelta != nil {
+		text, _, err := c.chatStream(ctx, messages, nil, c.OnStreamDelta)
+		return text, err
 	}
+	return c.chat(ctx, messages, nil)
+}
+
+// chatStream sends a streaming chat completion request, invoking onDelta for
+// each non-empty content delta, and returns the accumulated text plus time to
+// first token (TTFT) in milliseconds. Transient HTTP errors before the stream
+// starts are retried with exponential backoff.
+func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *int64, onDelta func(string)) (string, int64, error) {
 	body, err := json.Marshal(chatRequest{
 		Model:       c.model,
 		Messages:    messages,
 		Temperature: c.Temperature,
 		Stream:      true,
-		Seed:        nil,
+		Seed:        seed,
 	})
 	if err != nil {
-		return 0, "", err
+		return "", 0, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.baseURL+"/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return 0, "", err
+	maxRetries := c.httpMaxRetries
+	if maxRetries < 0 {
+		maxRetries = 0
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "stai/1.0")
-	req.Header.Set("x-opencode-session", c.sessionID)
-	if c.apiKey != "" {
-		req.Header.Set("Authorization", "Bearer "+c.apiKey)
+	baseDelay := c.retryBaseDelay
+	if baseDelay <= 0 {
+		baseDelay = defaultRetryBaseDelay
 	}
-	req.Header.Set("Accept", "text/event-stream")
 
-	start := time.Now()
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return 0, "", fmt.Errorf("calling %s: %w", c.baseURL, err)
+	var resp *http.Response
+	var start time.Time
+	var lastErr error
+	for attempt := 0; attempt <= maxRetries; attempt++ {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			c.baseURL+"/chat/completions", bytes.NewReader(body))
+		if err != nil {
+			return "", 0, err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("User-Agent", "stai/1.0")
+		req.Header.Set("x-opencode-session", c.sessionID)
+		if c.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+		req.Header.Set("Accept", "text/event-stream")
+
+		start = time.Now()
+		r, err := c.http.Do(req)
+		if err != nil {
+			lastErr = fmt.Errorf("calling %s: %w", c.baseURL, err)
+			if attempt < maxRetries && ctx.Err() == nil {
+				wait := retryBackoff(baseDelay, attempt, "")
+				if c.Logf != nil {
+					c.Logf("ai stream http retry attempt=%d/%d err=%v wait=%s", attempt+1, maxRetries, err, wait.Round(time.Millisecond))
+				}
+				if serr := sleepContext(ctx, wait); serr != nil {
+					return "", 0, lastErr
+				}
+				continue
+			}
+			return "", 0, lastErr
+		}
+		if r.StatusCode == http.StatusOK {
+			resp = r
+			lastErr = nil
+			break
+		}
+		errBody, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		r.Body.Close()
+		lastErr = fmt.Errorf("provider returned %s: %s", r.Status, strings.TrimSpace(string(errBody)))
+		if attempt < maxRetries && isRetryableStatus(r.StatusCode) && ctx.Err() == nil {
+			wait := retryBackoff(baseDelay, attempt, r.Header.Get("Retry-After"))
+			if c.Logf != nil {
+				c.Logf("ai stream http retry attempt=%d/%d status=%d wait=%s", attempt+1, maxRetries, r.StatusCode, wait.Round(time.Millisecond))
+			}
+			if serr := sleepContext(ctx, wait); serr != nil {
+				return "", 0, lastErr
+			}
+			continue
+		}
+		return "", 0, lastErr
+	}
+	if lastErr != nil {
+		return "", 0, lastErr
 	}
 	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		return 0, "", fmt.Errorf("provider returned %s: %s", resp.Status, strings.TrimSpace(string(data)))
-	}
 
 	ttft := int64(-1)
 	var fullResponse strings.Builder
 	scanner := bufio.NewScanner(resp.Body)
 	scanner.Buffer(make([]byte, 4096), 1<<20) // handle long SSE data lines
 	for scanner.Scan() {
-		line := scanner.Text()
-		if !strings.HasPrefix(line, "data: ") {
+		line := strings.TrimRight(scanner.Text(), "\r")
+		if !strings.HasPrefix(line, "data:") {
 			continue
 		}
-		data := strings.TrimPrefix(line, "data: ")
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
 		if data == "[DONE]" {
 			break
 		}
@@ -346,19 +400,36 @@ func (c *Client) ChatTTFT(ctx context.Context) (int64, string, error) {
 			continue
 		}
 		if len(chunk.Choices) > 0 && chunk.Choices[0].Delta.Content != "" {
+			delta := chunk.Choices[0].Delta.Content
 			if ttft < 0 {
 				ttft = time.Since(start).Milliseconds()
 			}
-			fullResponse.WriteString(chunk.Choices[0].Delta.Content)
+			fullResponse.WriteString(delta)
+			if onDelta != nil {
+				onDelta(delta)
+			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return 0, "", err
+		return "", 0, err
 	}
 	if ttft < 0 {
-		return 0, "", fmt.Errorf("no content received in stream")
+		return "", 0, fmt.Errorf("no content received in stream")
 	}
-	return ttft, fullResponse.String(), nil
+	return fullResponse.String(), ttft, nil
+}
+
+// ChatTTFT sends a streaming request and returns the time to first token (TTFT)
+// in milliseconds, along with the full response. Uses a minimal test prompt.
+func (c *Client) ChatTTFT(ctx context.Context) (int64, string, error) {
+	messages := []chatMessage{
+		{Role: "user", Content: "Reply with exactly: ok"},
+	}
+	text, ttft, err := c.chatStream(ctx, messages, nil, nil)
+	if err != nil {
+		return 0, "", err
+	}
+	return ttft, text, nil
 }
 
 func (c *Client) warnSeedIgnored() {

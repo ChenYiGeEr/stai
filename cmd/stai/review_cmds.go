@@ -92,7 +92,18 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	findings, err := generateReview(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag)
+	var onProgress func(completed, total int)
+	var showedProgress bool
+	if *formatFlag == "text" && isTerminal(os.Stderr.Fd()) {
+		onProgress = func(completed, total int) {
+			showedProgress = true
+			fmt.Fprintf(os.Stderr, "\r\033[K%s", i18n.T("review_progress", completed, total))
+		}
+	}
+	findings, err := generateReviewWithProgress(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag, onProgress)
+	if showedProgress {
+		fmt.Fprint(os.Stderr, "\r\033[K")
+	}
 	syncReviewManifest(cfg, repoDir, command, diff, findings)
 	if code := presentReviewResult(cfg, repoDir, findings, err, *formatFlag, *outputFlag, *noColorFlag, command); code != 0 {
 		os.Exit(code)
@@ -143,6 +154,10 @@ func reviewProvider(cfg config.Config) (baseURL, apiKey, model string, temperatu
 // generateReview asks the configured model to review diff. Both the review
 // command and the pre-commit hook use it so provider wiring lives in one place.
 func generateReview(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string) ([]ai.Finding, error) {
+	return generateReviewWithProgress(ctx, cfg, repoDir, diff, noCache, noValidateLocations, resumeID, nil)
+}
+
+func generateReviewWithProgress(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string, onProgress func(completed, total int)) ([]ai.Finding, error) {
 	client := newReviewAIClient(cfg)
 
 	repoRoot := ""
@@ -191,6 +206,7 @@ func generateReview(ctx context.Context, cfg config.Config, repoDir string, diff
 		CachePath:         cachePath,
 		RepoRoot:          repoRoot,
 		Logf:              logf,
+		OnProgress:        onProgress,
 	})
 }
 

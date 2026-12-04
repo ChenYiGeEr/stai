@@ -114,6 +114,7 @@ var zhCN = map[string]string{
 	"err_pr_invalid":     "PR 标题/描述仍不合规",
 	"err_empty_stash":    "模型返回空 stash message",
 	"err_empty_pr_title": "模型返回空 PR 标题",
+	"review_progress":    "stai: 正在审查第 %d/%d 组...",
 
 	// install wizard
 	"wizard_welcome":          "欢迎使用 stai! 配置不存在,开始引导设置。",
@@ -374,6 +375,7 @@ Disable hooks without uninstalling: STAI_DISABLE=1
 	"err_pr_invalid":     "PR title/description still violates the rules",
 	"err_empty_stash":    "model returned an empty stash message",
 	"err_empty_pr_title": "model returned an empty PR title",
+	"review_progress":    "stai: reviewing group %d/%d...",
 
 	// install wizard
 	"wizard_welcome":          "Welcome to stai! No config found; starting guided setup.",

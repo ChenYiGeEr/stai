@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"github.com/ChenYiGeEr/stai/internal/ai"
 	"github.com/ChenYiGeEr/stai/internal/config"
 	"github.com/ChenYiGeEr/stai/internal/git"
 	"github.com/ChenYiGeEr/stai/internal/i18n"
@@ -29,11 +31,12 @@ func diffOrFallback(exclude []string, filtered, unfiltered func() ([]byte, error
 }
 
 // deliverClipboard writes text to the clipboard, sends the post-copy
-// notification, logs the verification snapshot, and prints text to stdout.
+// notification, logs the verification snapshot, and prints text to stdout
+// (unless alreadyPrinted is true because output was already streamed).
 // When notifyOnErr is true, clipboard write failures also emit an action
 // notification (used by short SourceTree custom actions whose stdout/stderr
 // are hidden).
-func deliverClipboard(cfg config.Config, cmdName, text string, notifyOnErr bool, sendNote func()) {
+func deliverClipboard(cfg config.Config, cmdName, text string, notifyOnErr, alreadyPrinted bool, sendNote func()) {
 	if err := writeClipboard(text); err != nil {
 		logf("%s clipboard write failed: %v", cmdName, err)
 		msg := fmt.Sprintf(i18n.T("clipboard_failed"), err)
@@ -47,7 +50,24 @@ func deliverClipboard(cfg config.Config, cmdName, text string, notifyOnErr bool,
 	sendNote()
 	logClipboard("exit", text)
 	fmt.Fprintln(os.Stderr, i18n.T("copied"))
-	fmt.Println(text)
+	if !alreadyPrinted {
+		fmt.Println(text)
+	}
+}
+
+// attachTTYStream wires live SSE streaming to stdout when running in an
+// interactive terminal, returning a pointer to a flag indicating whether any
+// delta was actually written. Non-TTY callers (pipes, SourceTree custom
+// actions, tests) stay non-streaming.
+func attachTTYStream(client *ai.Client) *bool {
+	var streamed bool
+	if isTerminal(os.Stdout.Fd()) {
+		client.OnStreamDelta = func(delta string) {
+			streamed = true
+			fmt.Fprint(os.Stdout, delta)
+		}
+	}
+	return &streamed
 }
 
 // cmdGen implements "stai gen": generate a commit message for the staged
@@ -93,7 +113,7 @@ func cmdGen(args []string) {
 		msg = edited
 	}
 	logf("gen repo=%s message=%q", repoDir, msg)
-	deliverClipboard(cfg, "gen", msg, true, func() { notifyCopied(cfg.Notify, msg) })
+	deliverClipboard(cfg, "gen", msg, true, false, func() { notifyCopied(cfg.Notify, msg) })
 }
 
 // generate asks the configured model for a commit message for diff. Both
@@ -135,7 +155,7 @@ func cmdPR(args []string) {
 	// line, description); the notification subtitle carries the title.
 	combined := title + "\n\n" + desc
 	logf("pr repo=%s base=%s title=%q", repoDir, baseRef, title)
-	deliverClipboard(cfg, "pr", combined, false, func() { notify(cfg.Notify.Title, title, desc) })
+	deliverClipboard(cfg, "pr", combined, false, false, func() { notify(cfg.Notify.Title, title, desc) })
 }
 
 // cmdPRTitle implements "stai pr-title": generate a one-line PR title for
@@ -172,7 +192,7 @@ func cmdPRTitle(args []string) {
 	actionFatal(cfg.Notify.Title, err)
 
 	logf("pr-title repo=%s base=%s title=%q", repoDir, baseRef, title)
-	deliverClipboard(cfg, "pr-title", title, true, func() { notify(cfg.Notify.Title, i18n.T("notify_pr_title"), title) })
+	deliverClipboard(cfg, "pr-title", title, true, false, func() { notify(cfg.Notify.Title, i18n.T("notify_pr_title"), title) })
 }
 
 // cmdStashMsg implements "stai stash-msg": generate a stash message from
@@ -202,7 +222,7 @@ func cmdStashMsg(args []string) {
 	actionFatal(cfg.Notify.Title, err)
 
 	logf("stash-msg repo=%s message=%q", repoDir, msg)
-	deliverClipboard(cfg, "stash-msg", msg, true, func() { notify(cfg.Notify.Title, i18n.T("notify_stash"), msg) })
+	deliverClipboard(cfg, "stash-msg", msg, true, false, func() { notify(cfg.Notify.Title, i18n.T("notify_stash"), msg) })
 }
 
 // cmdExplain implements "stai explain [-file <file>] [<file> [repo]]": explain
@@ -259,11 +279,16 @@ func cmdExplain(args []string) {
 
 	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
 	defer cancel()
-	explanation, err := newAIClient(cfg).GenerateExplanation(ctx, cfg.Commit, filePath, content)
+	client := newAIClient(cfg)
+	streamed := attachTTYStream(client)
+	explanation, err := client.GenerateExplanation(ctx, cfg.Commit, filePath, content)
+	if *streamed && !strings.HasSuffix(explanation, "\n") {
+		fmt.Println()
+	}
 	fatal(err)
 
 	logf("explain file=%q repo=%q", filePath, repoDir)
-	deliverClipboard(cfg, "explain", explanation, false, func() { notify(cfg.Notify.Title, i18n.T("notify_explain"), filePath) })
+	deliverClipboard(cfg, "explain", explanation, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_explain"), filePath) })
 }
 
 // cmdSplit implements "stai split [repo]": suggest how to split the staged
@@ -299,11 +324,16 @@ func cmdSplit(args []string) {
 
 	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
 	defer cancel()
-	suggestion, err := newAIClient(cfg).GenerateSplitSuggestion(ctx, cfg.Commit, diff)
+	client := newAIClient(cfg)
+	streamed := attachTTYStream(client)
+	suggestion, err := client.GenerateSplitSuggestion(ctx, cfg.Commit, diff)
+	if *streamed && !strings.HasSuffix(suggestion, "\n") {
+		fmt.Println()
+	}
 	fatal(err)
 
 	logf("split repo=%s", repoDir)
-	deliverClipboard(cfg, "split", suggestion, false, func() { notify(cfg.Notify.Title, i18n.T("notify_split"), "") })
+	deliverClipboard(cfg, "split", suggestion, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_split"), "") })
 }
 
 // cmdChangelog implements "stai changelog [since]": generate release notes
@@ -344,9 +374,14 @@ func cmdChangelog(args []string) {
 
 	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
 	defer cancel()
-	notes, err := newAIClient(cfg).GenerateChangelog(ctx, cfg.Commit, input)
+	client := newAIClient(cfg)
+	streamed := attachTTYStream(client)
+	notes, err := client.GenerateChangelog(ctx, cfg.Commit, input)
+	if *streamed && !strings.HasSuffix(notes, "\n") {
+		fmt.Println()
+	}
 	fatal(err)
 
 	logf("changelog since=%q", since)
-	deliverClipboard(cfg, "changelog", notes, false, func() { notify(cfg.Notify.Title, i18n.T("notify_changelog"), since) })
+	deliverClipboard(cfg, "changelog", notes, false, *streamed, func() { notify(cfg.Notify.Title, i18n.T("notify_changelog"), since) })
 }

@@ -15,7 +15,7 @@ import (
 // (message_en.properties + message_zh.properties, foo.go + foo_test.go,
 // term_darwin.go + term_linux.go) share one bundle key.
 var bundleSuffixRe = regexp.MustCompile(
-	`_(en|zh(-[A-Za-z]{2,4})?|ja|ko|ru|fr|de|es|it|pt|da|darwin|linux|windows|test|spec)$`)
+	`_(en|zh(-[A-Za-z]{2,4})?|ja|ko|ru|fr|de|es|it|pt|da|darwin|linux|windows|other|test|spec)$`)
 
 // reorderDiff reorders a diff's per-file chunks so related files are
 // adjacent; groupDiff then naturally packs them into the same group.
@@ -81,14 +81,28 @@ func diffFilePaths(chunk []byte) []string {
 // groupDiff splits a diff into review groups: each file becomes a chunk
 // (split on "diff --git" headers), chunks are batched into groups whose
 // combined changed-line count (added + removed, excluding file headers)
-// stays <= maxLines. A single file always stays whole, even when it alone
-// exceeds maxLines. maxLines <= 0, an unparseable diff, or a diff that fits
-// in one group yields a single group.
+// stays <= maxLines. A single file always stays whole when maxChars <= 0.
 func groupDiff(diff []byte, maxLines int) [][]byte {
-	if maxLines <= 0 {
+	return groupDiffWithLimit(diff, maxLines, 0)
+}
+
+// groupDiffWithLimit behaves like groupDiff, and additionally splits any
+// single-file chunk that exceeds maxChars (> 0) along "@@" hunk boundaries
+// (repeating the file header on each sub-chunk) so large single-file edits
+// are reviewed completely instead of losing tail hunks to truncation.
+func groupDiffWithLimit(diff []byte, maxLines, maxChars int) [][]byte {
+	if maxLines <= 0 && (maxChars <= 0 || len(diff) <= maxChars) {
 		return [][]byte{diff}
 	}
-	chunks := splitDiffFiles(diff)
+	rawChunks := splitDiffFiles(diff)
+	var chunks [][]byte
+	for _, ch := range rawChunks {
+		if maxChars > 0 && len(ch) > maxChars {
+			chunks = append(chunks, splitLargeFileChunk(ch, maxChars)...)
+		} else {
+			chunks = append(chunks, ch)
+		}
+	}
 	if len(chunks) <= 1 {
 		return [][]byte{diff}
 	}
@@ -104,7 +118,9 @@ func groupDiff(diff []byte, maxLines int) [][]byte {
 	}
 	for _, ch := range chunks {
 		n := changedLines(ch)
-		if cur.Len() > 0 && curLines+n > maxLines {
+		exceedsLines := maxLines > 0 && curLines+n > maxLines
+		exceedsChars := maxChars > 0 && cur.Len()+len(ch) > maxChars
+		if cur.Len() > 0 && (exceedsLines || exceedsChars) {
 			flush()
 		}
 		cur.Write(ch)
@@ -112,6 +128,61 @@ func groupDiff(diff []byte, maxLines int) [][]byte {
 	}
 	flush()
 	return groups
+}
+
+// splitLargeFileChunk splits one single-file diff chunk along "@@" hunk
+// headers so every returned sub-chunk keeps the original file header and
+// stays within maxChars when individual hunks fit. A chunk with 0 or 1 hunks
+// is returned unchanged.
+func splitLargeFileChunk(chunk []byte, maxChars int) [][]byte {
+	if maxChars <= 0 || len(chunk) <= maxChars {
+		return [][]byte{chunk}
+	}
+	s := string(chunk)
+	var hunkStarts []int
+	rest := s
+	offset := 0
+	for {
+		i := strings.Index(rest, "\n@@ ")
+		if i < 0 {
+			break
+		}
+		hunkStarts = append(hunkStarts, offset+i+1)
+		offset += i + 1
+		rest = s[offset:]
+	}
+	if len(hunkStarts) <= 1 {
+		return [][]byte{chunk}
+	}
+
+	header := s[:hunkStarts[0]]
+	hunks := make([]string, 0, len(hunkStarts))
+	for i, start := range hunkStarts {
+		end := len(s)
+		if i+1 < len(hunkStarts) {
+			end = hunkStarts[i+1]
+		}
+		hunks = append(hunks, s[start:end])
+	}
+
+	var parts [][]byte
+	var cur strings.Builder
+	cur.WriteString(header)
+	hasHunk := false
+	for _, h := range hunks {
+		if hasHunk && cur.Len()+len(h) > maxChars {
+			parts = append(parts, []byte(cur.String()))
+			cur.Reset()
+			cur.WriteString(header)
+			hasHunk = false
+		}
+		cur.WriteString(h)
+		hasHunk = true
+	}
+	if hasHunk {
+		parts = append(parts, []byte(cur.String()))
+	}
+	return parts
 }
 
 // splitDiffFiles cuts a diff into per-file chunks on "diff --git" headers,
@@ -211,12 +282,40 @@ func changedLines(chunk []byte) int {
 
 // hasGoFiles reports whether a diff chunk touches Go source files.
 func hasGoFiles(chunk []byte) bool {
-	for _, line := range strings.Split(string(chunk), "\n") {
-		if strings.HasPrefix(line, "+++ b/") && strings.HasSuffix(strings.TrimSpace(line), ".go") {
+	for _, langID := range diffLanguages(chunk) {
+		if langID == "go" {
 			return true
 		}
 	}
 	return false
+}
+
+// diffLanguages detects which languages with built-in review checklists are
+// touched by chunk, returning deduplicated language keys in stable order.
+func diffLanguages(chunk []byte) []string {
+	seen := map[string]bool{}
+	for _, p := range diffFilePaths(chunk) {
+		switch strings.ToLower(path.Ext(p)) {
+		case ".go":
+			seen["go"] = true
+		case ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs":
+			seen["js"] = true
+		case ".py":
+			seen["py"] = true
+		case ".rs":
+			seen["rs"] = true
+		case ".java", ".kt", ".kts":
+			seen["jvm"] = true
+		}
+	}
+	order := []string{"go", "js", "py", "rs", "jvm"}
+	var out []string
+	for _, id := range order {
+		if seen[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // diffStats counts touched files and changed lines (additions + deletions)

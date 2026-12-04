@@ -48,24 +48,26 @@ When you can offer a change that applies directly, put a unified diff after that
 
 // reviewPrompt assembles the system prompt using the package-level language.
 func reviewPrompt(rules []string, hasGo, suggestFixes bool) string {
-	return reviewPromptLang(rules, hasGo, suggestFixes, langIsEnglish())
+	var langs []string
+	if hasGo {
+		langs = []string{"go"}
+	}
+	return reviewPromptForLangs(rules, langs, suggestFixes, langIsEnglish())
 }
 
-// reviewPromptLang assembles the system prompt: the base principles, a condensed
-// Go checklist when the group touches Go files, any project rules, and the
-// optional "suggest fixes" instruction.
-func reviewPromptLang(rules []string, hasGo, suggestFixes, en bool) string {
+// reviewPromptForLangs assembles the system prompt: the base principles,
+// condensed language-specific checklists for languages present in the group,
+// any project rules, and the optional "suggest fixes" instruction.
+func reviewPromptForLangs(rules []string, langs []string, suggestFixes, en bool) string {
 	var b strings.Builder
 	if en {
 		b.WriteString(reviewSystemPromptEN)
 	} else {
 		b.WriteString(reviewSystemPrompt)
 	}
-	if hasGo {
-		if en {
-			b.WriteString("\n\n" + reviewGoChecklistEN)
-		} else {
-			b.WriteString("\n\n" + reviewGoChecklist)
+	for _, langID := range langs {
+		if cl := reviewChecklistForLang(langID, en); cl != "" {
+			b.WriteString("\n\n" + cl)
 		}
 	}
 	if len(rules) > 0 {
@@ -86,6 +88,38 @@ func reviewPromptLang(rules []string, hasGo, suggestFixes, en bool) string {
 		}
 	}
 	return b.String()
+}
+
+func reviewChecklistForLang(langID string, en bool) string {
+	switch langID {
+	case "go":
+		if en {
+			return reviewGoChecklistEN
+		}
+		return reviewGoChecklist
+	case "js":
+		if en {
+			return reviewJSChecklistEN
+		}
+		return reviewJSChecklist
+	case "py":
+		if en {
+			return reviewPythonChecklistEN
+		}
+		return reviewPythonChecklist
+	case "rs":
+		if en {
+			return reviewRustChecklistEN
+		}
+		return reviewRustChecklist
+	case "jvm":
+		if en {
+			return reviewJVMChecklistEN
+		}
+		return reviewJVMChecklist
+	default:
+		return ""
+	}
 }
 
 // reviewSystemPrompt is the base review prompt. The first two principles are
@@ -153,6 +187,54 @@ const reviewGoChecklistEN = `Go-specific focus (only report issues that truly ex
 - resources: files/response.Body/rows not closed on every path; defer in a loop delaying release until the function returns
 - bounds: slice/array index out of range on empty or boundary input; integer conversion overflow or negative-to-unsigned becoming huge
 - security: SQL/command/paths built from untrusted input; math/rand for security-sensitive randomness; secrets or credentials written to logs/errors`
+
+const reviewJSChecklist = `JS/TS 专项关注点(只报确实存在于改动中的问题):
+- 异步:未 await 的 Promise 导致静默失败或竞态;未捕获的 rejection;并发请求缺少取消或乱序覆盖状态
+- 空值:未判空的 null/undefined 解引用或误用真值判断(把 0/""/false 当作缺失)
+- 资源/效应:事件监听、定时器、订阅或 React effect 缺少清理导致泄漏;闭包捕获过期状态
+- 安全:innerHTML/dangerouslySetInnerHTML/动态构造 SQL 或命令导致的 XSS 与注入;原型污染;硬编码密钥或敏感信息打日志`
+
+const reviewJSChecklistEN = `JS/TS-specific focus (only report issues that truly exist in the change):
+- async: missing await causing silent failures or races; unhandled rejections; concurrent requests overwriting newer state without cancellation
+- nullability: unchecked null/undefined dereference or truthiness checks treating 0/""/false as missing
+- resources/effects: missing cleanup for listeners, timers, subscriptions, or React effects; stale closures
+- security: XSS/injection via innerHTML, dangerouslySetInnerHTML, or unsanitized SQL/commands; prototype pollution; leaked secrets`
+
+const reviewPythonChecklist = `Python 专项关注点(只报确实存在于改动中的问题):
+- 异常:裸 except 或吞掉异常掩盖真实故障;except 中误吞 KeyboardInterrupt/SystemExit
+- 可变状态:函数默认参数使用可变对象([]/{})导致跨调用污染;遍历容器时就地修改
+- 资源:文件/连接/锁未用 with 上下文管理导致异常路径泄漏
+- 安全:subprocess shell=True、eval/exec、pickle.loads 或字符串拼接 SQL/路径引入的注入与反序列化风险`
+
+const reviewPythonChecklistEN = `Python-specific focus (only report issues that truly exist in the change):
+- exceptions: bare except or swallowed exceptions hiding real failures
+- mutability: mutable default arguments ([]/{}) leaking state across calls; mutating a container while iterating over it
+- resources: files, connections, or locks not managed with context managers (with) on error paths
+- security: injection/deserialization risks from subprocess shell=True, eval/exec, pickle.loads, or string-interpolated SQL/paths`
+
+const reviewRustChecklist = `Rust 专项关注点(只报确实存在于改动中的问题):
+- panic:在库或服务路径上对不可信输入/I/O 调用 unwrap()/expect();未校验边界的切片索引
+- 并发:跨 .await 持有 std::sync::Mutex/RwLock 锁导致死锁;无界 channel 或阻塞调用跑在异步 executor 上
+- unsafe:未满足指针有效性、别名规则或 Send/Sync 不变量的 unsafe 块
+- 错误/溢出:用 let _ = 静默丢弃关键 Result;unchecked 整型转换或算术溢出`
+
+const reviewRustChecklistEN = `Rust-specific focus (only report issues that truly exist in the change):
+- panics: unwrap()/expect() on untrusted input or I/O in library/service paths; unchecked slice indexing
+- concurrency: holding std::sync::Mutex/RwLock across .await causing deadlocks; blocking calls inside async executors
+- unsafe: unsafe blocks violating pointer validity, aliasing, or Send/Sync invariants
+- errors/overflow: silently discarding critical Results with let _ =; unchecked casts or integer overflow`
+
+const reviewJVMChecklist = `Java/Kotlin 专项关注点(只报确实存在于改动中的问题):
+- 空值:未判空引用或 Kotlin 非空断言(!!)在边界输入下触发 NPE
+- 资源:Stream/Connection/Reader 未用 try-with-resources 或 Kotlin use 关闭导致泄漏
+- 并发/异常:共享可变集合/字段缺少同步;空 catch 块吞异常或仅 printStackTrace
+- 安全:字符串拼接 SQL、命令或路径遍历;日志输出密钥/令牌`
+
+const reviewJVMChecklistEN = `Java/Kotlin-specific focus (only report issues that truly exist in the change):
+- nullability: unchecked null dereference or Kotlin !! assertion on boundary inputs causing NPE
+- resources: Stream/Connection/Reader not closed via try-with-resources or Kotlin use on error paths
+- concurrency/errors: unsynchronized shared mutable collections/fields; empty catch blocks swallowing exceptions
+- security: string-concatenated SQL/commands or path traversal; secrets or tokens written to logs`
 
 // buildCommitSystemPrompt assembles the rules plus few-shot examples using the
 // package-level language.

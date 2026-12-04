@@ -59,6 +59,7 @@ type ReviewParams struct {
 	CachePath         string                           // path to the repo-local cache file
 	RepoRoot          string                           // repository root directory (for cache/session HMAC)
 	Logf              func(format string, args ...any) // optional per-group progress log
+	OnProgress        func(completed, total int)       // optional progress callback invoked as groups finish
 }
 
 // GenerateReview asks the model to review the staged diff and returns the
@@ -125,10 +126,13 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 		}
 	}
 
-	groups := groupDiff(reorderDiff(p.Diff, p.Bundle), p.GroupMaxLines)
+	groups := groupDiffWithLimit(reorderDiff(p.Diff, p.Bundle), p.GroupMaxLines, p.MaxChars)
 	if p.Logf != nil {
 		p.Logf("review start groups=%d temperature=%v deterministic=%v seed=%v cache=%v base_seed=%d resumed=%v completed=%d",
 			len(groups), c.Temperature, p.Deterministic, p.Seed, p.Cache, baseSeed, resumed, len(done))
+	}
+	if p.OnProgress != nil && len(groups) > 1 {
+		p.OnProgress(len(done), len(groups))
 	}
 
 	var all []Finding
@@ -138,8 +142,8 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 
 	// Session progress shared by both modes: done marks completed group
 	// numbers (guarded by mu) and sessionFindings accumulates their
-	// findings. sessionMu serializes disk persistence so concurrent workers
-	// always write monotonically advancing snapshots without lost updates.
+	// findings. sessionMu serializes disk persistence and progress callbacks
+	// so concurrent workers always advance monotonically without lost updates.
 	var mu sync.Mutex
 	var sessionMu sync.Mutex
 	sessionFindings := append([]Finding{}, prev...)
@@ -155,6 +159,9 @@ func (c *Client) GenerateReview(ctx context.Context, p ReviewParams) ([]Finding,
 		completedSnap := sortedDoneKeys(done)
 		findingsSnap := append([]Finding{}, sessionFindings...)
 		mu.Unlock()
+		if p.OnProgress != nil && len(groups) > 1 {
+			p.OnProgress(len(completedSnap), len(groups))
+		}
 		c.saveSessionSnapshot(p, key, completedSnap, len(groups), findingsSnap, "")
 	}
 
@@ -478,7 +485,7 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 			prefix = fmt.Sprintf("(第 %d/%d 组) ", num, total)
 		}
 	}
-	sysPrompt := reviewPromptLang(groupRules(p, group), hasGoFiles(group), p.SuggestFixes, en)
+	sysPrompt := reviewPromptForLangs(groupRules(p, group), diffLanguages(group), p.SuggestFixes, en)
 	messages := []chatMessage{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: fmt.Sprintf("%s%s\n\n%s%s", prefix, reviewUserLead(en), diff, truncated)},

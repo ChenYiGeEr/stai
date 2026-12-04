@@ -16,7 +16,9 @@ import (
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
 
-const version = "v0.1.0"
+// version is the build version; release builds override it via:
+// go build -ldflags "-X main.version=vX.Y.Z" ./cmd/stai
+var version = "v0.1.0"
 
 // loadConfig loads the layered config for the current working directory.
 func loadConfig() config.Config {

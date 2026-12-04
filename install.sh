@@ -2,15 +2,35 @@
 set -euo pipefail
 
 # Install stai — AI companion for SourceTree git workflows.
-# Pinned to v0.1.0. Safe to re-run.
+# Prefers prebuilt GitHub Release binaries (verified with SHA-256) and falls
+# back to `go install` when no matching binary is available or --from-source
+# is passed. Safe to re-run.
 
-VERSION="v0.1.0"
+VERSION="${STAI_VERSION:-v0.1.0}"
 REPO="github.com/ChenYiGeEr/stai"
+RELEASE_BASE="https://github.com/ChenYiGeEr/stai/releases/download/${VERSION}"
 
 DRY_RUN=false
-if [ "${1:-}" = "--dry-run" ] || [ "${1:-}" = "-n" ]; then
-  DRY_RUN=true
-fi
+FROM_SOURCE=false
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run|-n)
+      DRY_RUN=true
+      ;;
+    --from-source)
+      FROM_SOURCE=true
+      ;;
+    -h|--help)
+      echo "Usage: ./install.sh [--dry-run|-n] [--from-source]"
+      echo "Env:   STAI_VERSION=v0.1.0 (default)"
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $arg" >&2
+      exit 2
+      ;;
+  esac
+done
 
 # Colors (only when stdout is a terminal)
 RED=''
@@ -27,20 +47,6 @@ fi
 log()  { echo -e "${GREEN}[stai]${RESET} $*"; }
 warn() { echo -e "${YELLOW}[stai]${RESET} $*"; }
 err()  { echo -e "${RED}[stai]${RESET} $*" >&2; }
-
-# Check Go installation and version.
-if ! command -v go >/dev/null 2>&1; then
-  err "Go is not installed. stai requires Go 1.23+."
-  err "Install Go from https://go.dev/dl/ or via your package manager, then re-run this installer."
-  exit 1
-fi
-
-GO_VERSION=$(go version | awk '{print $3}' | sed 's/^go//')
-REQUIRED="1.23.0"
-if [ "$(printf '%s\n' "$REQUIRED" "$GO_VERSION" | sort -V | head -n1)" != "$REQUIRED" ]; then
-  err "Go $GO_VERSION is too old. stai requires Go 1.23+."
-  exit 1
-fi
 
 # Find a writable directory that is already in PATH.
 # Prefer user-local directories so sudo is not required.
@@ -63,6 +69,103 @@ find_install_dir() {
   return 1
 }
 
+detect_platform() {
+  local os arch
+  os="$(uname -s | tr '[:upper:]' '[:lower:]')"
+  arch="$(uname -m)"
+  case "$os" in
+    darwin|linux) ;;
+    *) return 1 ;;
+  esac
+  case "$arch" in
+    arm64|aarch64) arch="arm64" ;;
+    x86_64|amd64)  arch="amd64" ;;
+    *) return 1 ;;
+  esac
+  echo "${os}-${arch}"
+}
+
+verify_sha256() {
+  local file="$1" expected="$2" actual=""
+  if command -v sha256sum >/dev/null 2>&1; then
+    actual="$(sha256sum "$file" | awk '{print $1}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "$file" | awk '{print $1}')"
+  else
+    warn "Neither sha256sum nor shasum found; skipping checksum verification."
+    return 0
+  fi
+  if [ "$actual" != "$expected" ]; then
+    err "Checksum mismatch for $file (expected $expected, got $actual)"
+    return 1
+  fi
+}
+
+install_prebuilt() (
+  local platform="$1"
+  local archive="stai-${VERSION}-${platform}.tar.gz"
+  local url="${RELEASE_BASE}/${archive}"
+  local sums_url="${RELEASE_BASE}/checksums.txt"
+
+  if $DRY_RUN; then
+    log "[dry-run] Would try prebuilt release: $url -> $INSTALL_DIR/stai"
+    exit 0
+  fi
+  command -v curl >/dev/null 2>&1 || exit 1
+  command -v tar >/dev/null 2>&1 || exit 1
+
+  local tmpdir
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT
+
+  log "Downloading prebuilt stai ${VERSION} (${platform})..."
+  if ! curl -fsSL "$url" -o "${tmpdir}/${archive}" 2>/dev/null; then
+    exit 1
+  fi
+  if ! curl -fsSL "$sums_url" -o "${tmpdir}/checksums.txt" 2>/dev/null; then
+    warn "Could not download checksums.txt; refusing unverified binary."
+    exit 1
+  fi
+  local expected
+  expected="$(awk -v f="$archive" '$2 == f {print $1}' "${tmpdir}/checksums.txt")"
+  if [ -z "$expected" ]; then
+    warn "No checksum entry found for ${archive}; refusing unverified binary."
+    exit 1
+  fi
+  verify_sha256 "${tmpdir}/${archive}" "$expected" || exit 1
+
+  tar -xzf "${tmpdir}/${archive}" -C "$tmpdir"
+  [ -f "${tmpdir}/stai" ] || exit 1
+  chmod 0755 "${tmpdir}/stai"
+  mv "${tmpdir}/stai" "$INSTALL_DIR/stai"
+  exit 0
+)
+
+install_from_source() {
+  if ! command -v go >/dev/null 2>&1; then
+    err "Go is not installed. stai requires Go 1.23+ to build from source."
+    err "Install Go from https://go.dev/dl/ or via your package manager, then re-run this installer."
+    exit 1
+  fi
+
+  local go_version required
+  go_version="$(go version | awk '{print $3}' | sed 's/^go//')"
+  required="1.23.0"
+  if [ "$(printf '%s\n' "$required" "$go_version" | sort -V | head -n1)" != "$required" ]; then
+    err "Go $go_version is too old. stai requires Go 1.23+."
+    exit 1
+  fi
+
+  if $DRY_RUN; then
+    log "[dry-run] Would install stai $VERSION to $INSTALL_DIR/stai"
+    log "[dry-run] Would run: GOBIN=$INSTALL_DIR go install $REPO/cmd/stai@$VERSION"
+    exit 0
+  fi
+
+  log "Installing stai $VERSION from source to $INSTALL_DIR ..."
+  GOBIN="$INSTALL_DIR" go install "$REPO/cmd/stai@$VERSION"
+}
+
 INSTALL_DIR=$(find_install_dir) || {
   err "Could not find a writable directory in PATH to install stai."
   err "Tried: ~/.local/bin, ~/bin, /usr/local/bin"
@@ -70,14 +173,24 @@ INSTALL_DIR=$(find_install_dir) || {
   exit 1
 }
 
-if $DRY_RUN; then
-  log "[dry-run] Would install stai $VERSION to $INSTALL_DIR/stai"
-  log "[dry-run] Would run: GOBIN=$INSTALL_DIR go install $REPO/cmd/stai@$VERSION"
-  exit 0
+INSTALLED=false
+if ! $FROM_SOURCE; then
+  if PLATFORM="$(detect_platform)"; then
+    if install_prebuilt "$PLATFORM"; then
+      INSTALLED=true
+      if $DRY_RUN; then
+        log "[dry-run] Fallback if release asset is unavailable: GOBIN=$INSTALL_DIR go install $REPO/cmd/stai@$VERSION"
+        exit 0
+      fi
+    else
+      warn "Prebuilt binary unavailable for ${PLATFORM}; falling back to go install..."
+    fi
+  fi
 fi
 
-log "Installing stai $VERSION to $INSTALL_DIR ..."
-GOBIN="$INSTALL_DIR" go install "$REPO/cmd/stai@$VERSION"
+if ! $INSTALLED; then
+  install_from_source
+fi
 
 if [ ! -f "$INSTALL_DIR/stai" ]; then
   err "Installation failed: $INSTALL_DIR/stai was not created."
