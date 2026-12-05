@@ -114,7 +114,7 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 		return
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := signalContext(0)
 	defer cancel()
 	var onProgress func(completed, total int)
 	var showedProgress bool

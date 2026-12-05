@@ -40,9 +40,9 @@ var zhCN = map[string]string{
 `,
 
 	// generic
-	"copied":           "copied to clipboard",
-	"clipboard_failed": "clipboard copy failed: %v",
-	"unknown_command":  "unknown command: %s",
+	"copied":           "已复制到剪贴板",
+	"clipboard_failed": "写入剪贴板失败: %v",
+	"unknown_command":  "未知命令: %s",
 
 	// commands
 	"usage_hook":              "usage: stai hook <prepare-commit-msg <msg-file> [source] | pre-commit | pre-push>",
@@ -99,19 +99,19 @@ var zhCN = map[string]string{
 	"hook_msg_gen_failed":        "commit message generation failed, committing as-is: %v",
 
 	// install / uninstall
-	"install_hook_installed":  "hook installed: %s",
-	"install_hook_removed":    "hook removed: %s",
-	"install_hook_left_alone": "hook left alone (not written by stai): %s",
-	"install_removing_failed": "removing hook: %v",
-	"install_add_manually":    "Add them manually: SourceTree → Settings → Custom Actions → Add:",
-	"install_actions_failed":  "SourceTree custom actions not registered: %v\n",
-	"install_caption":         "  Menu caption:  %s",
-	"install_script":          "  Script to run:  %s",
-	"install_params":          "  Parameters:    %s",
-	"install_registered":      "SourceTree custom actions registered: %s (restart SourceTree)",
-	"install_remove_manually": "Remove them manually: SourceTree → Settings → Custom Actions:",
-	"install_remove_failed":   "SourceTree custom actions not removed: %v\n",
-	"install_removed":         "SourceTree custom actions removed: %d (restart SourceTree)",
+	"install_hook_installed":  "已安装钩子: %s",
+	"install_hook_removed":    "已移除钩子: %s",
+	"install_hook_left_alone": "保留已有钩子(非 stai 安装): %s",
+	"install_removing_failed": "移除钩子失败: %v",
+	"install_add_manually":    "可手动添加: SourceTree → 设置 → 自定义操作 → 添加:",
+	"install_actions_failed":  "未能注册 SourceTree 自定义操作: %v\n",
+	"install_caption":         "  菜单标题:  %s",
+	"install_script":          "  执行脚本:  %s",
+	"install_params":          "  参数:      %s",
+	"install_registered":      "已注册 SourceTree 自定义操作: %s (请重启 SourceTree)",
+	"install_remove_manually": "可手动移除: SourceTree → 设置 → 自定义操作:",
+	"install_remove_failed":   "未能移除 SourceTree 自定义操作: %v\n",
+	"install_removed":         "已移除 SourceTree 自定义操作: %d 个 (请重启 SourceTree)",
 	"sourcetree_macos_only":   "当前平台不是 macOS，已跳过 SourceTree 自定义操作集成",
 
 	// misc

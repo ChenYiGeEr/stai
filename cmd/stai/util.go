@@ -3,16 +3,22 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ChenYiGeEr/stai/internal/ai"
 	"github.com/ChenYiGeEr/stai/internal/config"
 	"github.com/ChenYiGeEr/stai/internal/i18n"
 )
+
+const maxExplainFileBytes = 2 << 20 // 2 MiB safety cap for file explain reads
 
 // exitFunc is os.Exit in production. Tests replace it to observe the code.
 var exitFunc = os.Exit
@@ -82,11 +88,25 @@ func filepathEvalSymlinks(p string) (string, error) {
 }
 
 // commandContext derives a timeout context from parent for a CLI command.
-// Callers pass context.Background() today — stai is a short-lived CLI process
-// with no upstream cancellation — but accepting parent keeps the door open
-// for embedding stai commands in a larger cancellable flow.
 func commandContext(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(parent, timeout)
+	if timeout > 0 {
+		return context.WithTimeout(parent, timeout)
+	}
+	return context.WithCancel(parent)
+}
+
+// signalContext returns a context cancelled on SIGINT/SIGTERM (and optionally
+// after timeout when positive), so Ctrl+C cancels in-flight HTTP calls cleanly.
+func signalContext(timeout time.Duration) (context.Context, context.CancelFunc) {
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	if timeout <= 0 {
+		return sigCtx, stop
+	}
+	ctx, cancel := context.WithTimeout(sigCtx, timeout)
+	return ctx, func() {
+		cancel()
+		stop()
+	}
 }
 
 // resolveRepoDir resolves raw (or the current working directory when empty)
@@ -159,4 +179,54 @@ func validateFileInRepo(filePath, repoDir string) error {
 		return fmt.Errorf("file %s is outside repository %s", filePath, repoDir)
 	}
 	return nil
+}
+
+// readRepoTextFile safely reads a single UTF-8 text file inside repoDir,
+// enforcing symlink containment, regular-file check (blocking FIFOs/devices/dirs),
+// byte limit, and UTF-8 validity. Shared by CLI `stai explain` and MCP `explain_file`.
+func readRepoTextFile(filePath, repoDir string, maxBytes int64) (relSlash string, content []byte, err error) {
+	if !filepath.IsAbs(filePath) {
+		filePath = filepath.Join(repoDir, filePath)
+	}
+	if err := validateFileInRepo(filePath, repoDir); err != nil {
+		return "", nil, err
+	}
+	realFile, err := filepathEvalSymlinks(filePath)
+	if err != nil {
+		return "", nil, err
+	}
+	realRepo, err := filepathEvalSymlinks(repoDir)
+	if err != nil {
+		return "", nil, err
+	}
+	info, err := os.Stat(realFile)
+	if err != nil {
+		return "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", nil, fmt.Errorf("not a regular file: %s", filePath)
+	}
+	f, err := os.Open(realFile)
+	if err != nil {
+		return "", nil, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxExplainFileBytes
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
+	_ = f.Close()
+	if err != nil {
+		return "", nil, err
+	}
+	if int64(len(data)) > maxBytes {
+		return "", nil, fmt.Errorf("file %s exceeds %d byte limit", filePath, maxBytes)
+	}
+	if !utf8.Valid(data) {
+		return "", nil, fmt.Errorf("file is not valid UTF-8 text: %s", filePath)
+	}
+	rel, err := filepath.Rel(realRepo, realFile)
+	if err != nil {
+		rel = filePath
+	}
+	return filepath.ToSlash(rel), data, nil
 }

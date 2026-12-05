@@ -106,7 +106,7 @@ func cmdGen(args []string) {
 		actionExit(cfg.Notify.Title, "stai: "+i18n.T("staged_empty"), 1)
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	msg, err := generate(ctx, cfg, diff)
 	actionFatal(cfg.Notify.Title, err)
@@ -158,7 +158,7 @@ func cmdPR(args []string) {
 		logf("pr template=%s bytes=%d", tplPath, len(tplBody))
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	title, desc, err := newAIClient(cfg).GeneratePRWithTemplate(ctx, cfg.Commit, diff, tplBody)
 	fatal(err)
@@ -198,7 +198,7 @@ func cmdPRTitle(args []string) {
 		return
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	title, err := newAIClient(cfg).GeneratePRTitle(ctx, cfg.Commit, diff)
 	actionFatal(cfg.Notify.Title, err)
@@ -228,7 +228,7 @@ func cmdStashMsg(args []string) {
 		actionExit(cfg.Notify.Title, "stai: "+i18n.T("worktree_empty"), 1)
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	msg, err := newAIClient(cfg).GenerateStashMsg(ctx, cfg.Commit, diff)
 	actionFatal(cfg.Notify.Title, err)
@@ -270,7 +270,7 @@ func cmdSplit(args []string) {
 		return
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	client := newAIClient(cfg)
 	streamed := attachTTYStream(client)
@@ -327,7 +327,7 @@ func cmdChangelog(args []string) {
 		input = fmt.Sprintf("范围: %s..HEAD\n\n提交历史:\n%s", since, string(logOut))
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	client := newAIClient(cfg)
 	streamed := attachTTYStream(client)
@@ -380,7 +380,7 @@ func cmdSquashMsg(args []string) {
 	commitLog, err := git.BranchLogDir(repoDir, baseRef)
 	actionFatal(cfg.Notify.Title, err)
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	msg, err := newAIClient(cfg).GenerateSquashMsg(ctx, cfg.Commit, baseRef, commitLog, diff)
 	actionFatal(cfg.Notify.Title, err)

@@ -6,6 +6,7 @@ package redact
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -81,10 +82,22 @@ var defaultRules = []patternRule{
 		check:    isLikelyRealSecret,
 	},
 	{
+		name:     "BEARER_TOKEN",
+		re:       regexp.MustCompile(`(?i)\bAuthorization\b\s*[:=]\s*["']?Bearer\s+([A-Za-z0-9._\-+/=]{20,})["']?`),
+		submatch: 1,
+		check:    isLikelyRealSecret,
+	},
+	{
 		name:     "GENERIC_SECRET",
 		re:       regexp.MustCompile(`(?i)\b(?:api[_-]?key|secret[_-]?key|access[_-]?token|auth[_-]?token|private[_-]?key|client[_-]?secret|password|passwd)\b\s*[:=]\s*["']([^"'\s]{12,})["']`),
 		submatch: 1,
 		check:    isLikelyRealSecret,
+	},
+	{
+		name:     "HIGH_ENTROPY_SECRET",
+		re:       regexp.MustCompile(`(?i)\b[A-Z0-9_]*(?:TOKEN|SECRET|API_KEY|ACCESS_KEY|AUTH_KEY|PRIVATE_KEY|PASSWORD)\b\s*=\s*["']?([A-Za-z0-9_\-+/=.]{24,})["']?`),
+		submatch: 1,
+		check:    isHighEntropySecret,
 	},
 }
 
@@ -160,6 +173,51 @@ func isLikelyRealSecret(val string) bool {
 		classes++
 	}
 	return classes >= 2
+}
+
+// isHighEntropySecret gates unquoted/env-style secret assignments on Shannon
+// entropy (>= 3.8 bits/char) plus multi-class characters while excluding
+// pure-hex hashes (like git commit SHAs) and URLs/paths.
+func isHighEntropySecret(val string) bool {
+	if !isLikelyRealSecret(val) || len(val) < 24 {
+		return false
+	}
+	if strings.Contains(val, "://") || strings.HasPrefix(val, "/") || strings.HasPrefix(val, "./") || strings.HasPrefix(val, "../") || strings.Count(val, "/") >= 3 {
+		return false
+	}
+	// Exclude pure hexadecimal digests (MD5/SHA-1/SHA-256).
+	allHex := true
+	for i := 0; i < len(val); i++ {
+		c := val[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			allHex = false
+			break
+		}
+	}
+	if allHex {
+		return false
+	}
+	return shannonEntropy(val) >= 3.8
+}
+
+func shannonEntropy(s string) float64 {
+	if len(s) == 0 {
+		return 0
+	}
+	var counts [256]int
+	for i := 0; i < len(s); i++ {
+		counts[s[i]]++
+	}
+	n := float64(len(s))
+	entropy := 0.0
+	for _, c := range counts {
+		if c == 0 {
+			continue
+		}
+		p := float64(c) / n
+		entropy -= p * math.Log2(p)
+	}
+	return entropy
 }
 
 // redactLine replaces all matching secrets on a single line and returns the

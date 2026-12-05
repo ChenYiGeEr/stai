@@ -248,6 +248,10 @@ func TestFixture_mcp_tools_no_write(t *testing.T) {
 			Tools []struct {
 				Name        string `json:"name"`
 				Description string `json:"description"`
+				Annotations struct {
+					ReadOnlyHint    bool `json:"readOnlyHint"`
+					DestructiveHint bool `json:"destructiveHint"`
+				} `json:"annotations"`
 			} `json:"tools"`
 		} `json:"result"`
 	}
@@ -259,8 +263,12 @@ func TestFixture_mcp_tools_no_write(t *testing.T) {
 		t.Fatalf("tools = %+v, want %v", listed.Result.Tools, wantTools)
 	}
 	for i, want := range wantTools {
-		if listed.Result.Tools[i].Name != want {
-			t.Fatalf("tools[%d] = %q, want %q", i, listed.Result.Tools[i].Name, want)
+		tool := listed.Result.Tools[i]
+		if tool.Name != want {
+			t.Fatalf("tools[%d] = %q, want %q", i, tool.Name, want)
+		}
+		if !tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint {
+			t.Fatalf("tool %q annotations = %+v, want readOnlyHint=true destructiveHint=false", tool.Name, tool.Annotations)
 		}
 	}
 	forbidden := strings.Split(strings.TrimSpace(string(mustReadFile(t, filepath.Join("testdata", "mcp-tools-no-write", "forbidden.txt")))), "\n")

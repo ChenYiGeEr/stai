@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -61,7 +60,7 @@ func cmdExplain(args []string) {
 			return
 		}
 
-		ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+		ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 		defer cancel()
 		client := newAIClient(cfg)
 		streamed := attachTTYStream(client)
@@ -110,18 +109,14 @@ func cmdExplain(args []string) {
 	cfg := loadConfigForDir(repoDir)
 	logf("explain start file=%q repo=%q model=%s", filePath, repoDir, cfg.Provider.Model)
 
-	if err := validateFileInRepo(filePath, repoDir); err != nil {
-		fatal(err)
-	}
-
-	content, err := os.ReadFile(filePath)
+	_, content, err := readRepoTextFile(filePath, repoDir, maxExplainFileBytes)
 	fatal(err)
 	if len(bytes.TrimSpace(content)) == 0 {
 		fmt.Fprintf(os.Stderr, i18n.T("file_empty")+"\n", filePath)
 		return
 	}
 
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	client := newAIClient(cfg)
 	streamed := attachTTYStream(client)
@@ -230,7 +225,7 @@ func cmdWhy(args []string) {
 	if end != start {
 		targetLabel = fmt.Sprintf("%s:%d,%d", relSlash, start, end)
 	}
-	ctx, cancel := commandContext(context.Background(), time.Duration(cfg.Provider.TimeoutSec)*time.Second)
+	ctx, cancel := signalContext(time.Duration(cfg.Provider.TimeoutSec) * time.Second)
 	defer cancel()
 	client := newAIClient(cfg)
 	streamed := attachTTYStream(client)

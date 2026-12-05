@@ -100,19 +100,6 @@ func loadReviewSessionsWithSecret(path string, secret []byte) ([]reviewSession, 
 	return entries, nil
 }
 
-// SaveReviewSessions writes session entries atomically, creating parent dirs.
-// Each entry is signed with HMAC using the per-repo secret.
-func SaveReviewSessions(path string, entries []reviewSession, repoRoot string) error {
-	if path == "" {
-		return nil
-	}
-	secret, err := repoSecret(repoRoot)
-	if err != nil {
-		return err
-	}
-	return saveReviewSessionsWithSecret(path, entries, secret)
-}
-
 func saveReviewSessionsWithSecret(path string, entries []reviewSession, secret []byte) error {
 	if path == "" {
 		return nil

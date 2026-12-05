@@ -62,6 +62,7 @@ type Client struct {
 	apiKey              string
 	model               string
 	http                *http.Client
+	streamHTTP          *http.Client
 	sessionID           string                           // one per run, so providers can group a conversation
 	Lang                string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
 	Temperature         float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
@@ -114,11 +115,20 @@ const (
 func NewClient(baseURL, apiKey, model string, timeout time.Duration) *Client {
 	buf := make([]byte, 16)
 	_, _ = rand.Read(buf)
+	var tr http.RoundTripper = http.DefaultTransport
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		cloned := dt.Clone()
+		if timeout > 0 {
+			cloned.ResponseHeaderTimeout = timeout
+		}
+		tr = cloned
+	}
 	return &Client{
 		baseURL:        strings.TrimRight(baseURL, "/"),
 		apiKey:         apiKey,
 		model:          model,
-		http:           &http.Client{Timeout: timeout},
+		http:           &http.Client{Timeout: timeout, Transport: tr},
+		streamHTTP:     &http.Client{Transport: tr},
 		sessionID:      hex.EncodeToString(buf),
 		RedactSecrets:  true,
 		httpMaxRetries: defaultHTTPMaxRetries,
@@ -414,7 +424,11 @@ func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *i
 		req.Header.Set("Accept", "text/event-stream")
 
 		start = time.Now()
-		r, err := c.http.Do(req)
+		httpClient := c.streamHTTP
+		if httpClient == nil {
+			httpClient = c.http
+		}
+		r, err := httpClient.Do(req)
 		if err != nil {
 			lastErr = fmt.Errorf("calling %s: %w", c.baseURL, err)
 			if attempt < maxRetries && ctx.Err() == nil {

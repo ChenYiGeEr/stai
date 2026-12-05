@@ -273,18 +273,6 @@ func verifyMACWithKeyring(kr *secretKeyring, e *reviewCacheEntry) bool {
 	return hmac.Equal([]byte(expected), []byte(e.MAC))
 }
 
-// verifyMAC verifies the HMAC of a single cache entry.
-func verifyMAC(repoRoot string, e *reviewCacheEntry) bool {
-	if e.MAC == "" {
-		return false // entries without MAC are rejected
-	}
-	kr, err := loadSecretKeyring(repoRoot)
-	if err != nil {
-		return false
-	}
-	return verifyMACWithKeyring(kr, e)
-}
-
 // MakeReviewCacheKey builds a deterministic cache key from all inputs that
 // affect the review output. It must stay stable across stai versions for the
 // same effective review request. The inputs are JSON-serialized (no raw

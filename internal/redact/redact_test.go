@@ -96,3 +96,36 @@ func TestRedactAndScanDiff(t *testing.T) {
 		t.Errorf("hit[1] = %+v, want PEM_PRIVATE_KEY cfg.go:12", hits[1])
 	}
 }
+
+func TestBearerAndHighEntropyRedaction(t *testing.T) {
+	// Construct synthetic secrets via concatenation so this test file never holds raw literals.
+	bearer := "v9Kp2mQ7xL4nR8wT1zY6bC3dF5gH0j"
+	envSec := "Zx9Qp4Lm7Vn2Kr8Ws5Yt1Bc6Df3Gh0J"
+	b64Sec := "wJalrXUtnFEMI/K7MDENG/bPxRfiCY" + "9zK8mQ2vL"
+	hexSHA := "a1b2c3d4e5f60718293a4b5c6d7e8f901234abcd"
+	src := strings.Join([]string{
+		"Authorization: Bearer " + bearer,
+		"SERVICE_API_TOKEN=" + envSec,
+		"AWS_SECRET_ACCESS_KEY=" + b64Sec,
+		"COMMIT_TOKEN=" + hexSHA,
+		"PUBLIC_TOKEN=https://example.com/some/very/long/path/value",
+		"LOCAL_SECRET=/usr/local/share/app/config/secret.json",
+	}, "\n")
+
+	out, n := RedactText(src, Options{})
+	if n != 3 {
+		t.Fatalf("redacted count = %d, want 3\nout:\n%s", n, out)
+	}
+	if strings.Contains(out, bearer) || !strings.Contains(out, "<REDACTED:BEARER_TOKEN>") {
+		t.Errorf("bearer token not redacted:\n%s", out)
+	}
+	if strings.Contains(out, envSec) || strings.Contains(out, b64Sec) || !strings.Contains(out, "<REDACTED:HIGH_ENTROPY_SECRET>") {
+		t.Errorf("high-entropy secret not redacted:\n%s", out)
+	}
+	if !strings.Contains(out, hexSHA) {
+		t.Errorf("pure hex SHA should not be redacted:\n%s", out)
+	}
+	if !strings.Contains(out, "https://example.com/") || !strings.Contains(out, "/usr/local/share/") {
+		t.Errorf("URL/path should not be redacted:\n%s", out)
+	}
+}
