@@ -38,16 +38,18 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Run tests with race detector
+      - name: Run tests with race detector and coverage
         if: runner.os != 'Windows'
-        run: go test -race -count=1 ./...
+        run: |
+          go test -race -count=1 -coverprofile=coverage.out ./...
+          go tool cover -func=coverage.out | tail -1
 
       - name: Run tests (Windows)
         if: runner.os == 'Windows'
         run: go test -count=1 ./...
 
-  govulncheck:
-    name: Vulnerability check
+  static-analysis:
+    name: Staticcheck & govulncheck
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -56,6 +58,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Run staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 
       - name: Run govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...

@@ -511,3 +511,12 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
   `stai apply-fixes` 逐条检查与预览，仅在按 `a` 后写入工作区。
 - **安全、历史分析与只读 MCP 工具**（已完成）：发往 LLM 前的本地密钥脱敏与 review 确定性告警（`internal/redact`）、`stai pr` 仓库 PR 模板自动填充、`stai review -rev` / `stai explain -commit`（含 SourceTree 日志 `$SHA` 右键菜单）、`stai why` 代码考古、`stai squash-msg` 合入前 squash 信息生成，以及 4 个只读 MCP 工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）。
 - **后续切片**（规划顺序见 [docs/design.md](docs/design.md)）：`split --apply` → `auto_apply` → 非文本冲突处理。
+
+## 变更记录与贡献
+
+- 变更日志见 [CHANGELOG.md](CHANGELOG.md)；
+- 开发约定、测试与安全红线见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+## 许可证
+
+本项目基于 [MIT License](LICENSE) 开源。

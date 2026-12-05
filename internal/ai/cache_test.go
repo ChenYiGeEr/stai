@@ -1,12 +1,16 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -322,5 +326,54 @@ func TestFindCachedReviewEmptyFindingsIsHit(t *testing.T) {
 	}
 	if miss := FindCachedReview(entries, "missing"); miss != nil {
 		t.Fatalf("expected nil on cache miss, got %#v", miss)
+	}
+}
+
+func TestGenerateReviewWritesAndHitsCache(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "-C", dir, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	cachePath, err := ReviewCachePath(dir)
+	if err != nil {
+		t.Fatalf("ReviewCachePath: %v", err)
+	}
+
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(reply("[MEDIUM] app.go:2 - check error"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "test-model", time.Minute)
+	c.Lang = "en"
+	diff := []byte("diff --git a/app.go b/app.go\n--- a/app.go\n+++ b/app.go\n@@ -1 +1,2 @@\n package main\n+func f() {}\n")
+	params := ReviewParams{
+		Diff:              diff,
+		GroupMaxLines:     100,
+		Concurrency:       1,
+		Deterministic:     true,
+		Cache:             true,
+		CachePath:         cachePath,
+		RepoRoot:          dir,
+		ValidateLocations: true,
+	}
+
+	first, err := c.GenerateReview(context.Background(), params)
+	if err != nil {
+		t.Fatalf("first GenerateReview: %v", err)
+	}
+	if len(first) != 1 || calls.Load() != 1 {
+		t.Fatalf("first run: findings=%d calls=%d", len(first), calls.Load())
+	}
+
+	second, err := c.GenerateReview(context.Background(), params)
+	if err != nil {
+		t.Fatalf("second GenerateReview: %v", err)
+	}
+	if len(second) != 1 || calls.Load() != 1 {
+		t.Fatalf("second run should hit cache: findings=%d calls=%d", len(second), calls.Load())
 	}
 }

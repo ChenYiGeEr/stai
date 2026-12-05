@@ -625,3 +625,12 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
   `generate_pr_description`, `explain_file`).
 - **Upcoming slices** (approved order in [docs/design.md](docs/design.md)):
   `split --apply` → `auto_apply` → non-text conflict handling.
+
+## Changelog & Contributing
+
+- Release history: [CHANGELOG.md](CHANGELOG.md)
+- Development guidelines, testing, and safety invariants: [CONTRIBUTING.md](CONTRIBUTING.md)
+
+## License
+
+Released under the [MIT License](LICENSE).
