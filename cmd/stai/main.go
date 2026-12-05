@@ -65,96 +65,86 @@ func initLang() {
 
 func main() {
 	initLang()
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-
-	cmd, args := os.Args[1], os.Args[2:]
-	switch cmd {
-	case "gen":
-		cmdGen(args)
-	case "pr":
-		cmdPR(args)
-	case "pr-title":
-		cmdPRTitle(args)
-	case "review-branch":
-		cmdReviewBranch(args)
-	case "stash-msg":
-		cmdStashMsg(args)
-	case "explain":
-		cmdExplain(args)
-	case "why":
-		cmdWhy(args)
-	case "chat":
-		cmdChat(args)
-	case "split":
-		cmdSplit(args)
-	case "squash-msg":
-		cmdSquashMsg(args)
-	case "changelog":
-		cmdChangelog(args)
-	case "hook":
-		cmdHook(args)
-	case "review":
-		cmdReview(args)
-	case "apply-fixes":
-		cmdApplyFixes(args)
-	case "mcp":
-		cmdMCP(args)
-	case "mergetool":
-		cmdMergetool(args)
-	case "install":
-		cmdInstall(args)
-	case "uninstall":
-		cmdUninstall(args)
-	case "config":
-		cmdConfig(args)
-	case "doctor":
-		cmdDoctor(args)
-	case "version":
-		fmt.Println(version)
-	case "help", "-h", "--help":
-		usage()
-	default:
-		fmt.Fprintf(os.Stderr, i18n.T("unknown_command")+"\n\n", cmd)
-		usage()
-		os.Exit(2)
-	}
+	dispatchCLI(os.Args[1:])
 }
 
-func usage() {
-	header := i18n.T("usage_header")
-	fmt.Fprintln(os.Stderr, color.Cyan(color.Bold(header)))
-
-	groups := []struct {
-		title string
-		cmds  []string
-	}{
-		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "squash-msg", "changelog"}},
-		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes"}},
-		{i18n.T("usage_group_explain"), []string{"explain", "why", "chat"}},
-		{i18n.T("usage_group_setup"), []string{"install", "uninstall", "config", "doctor", "mcp", "version"}},
-		{i18n.T("usage_group_system"), []string{"hook", "mergetool"}},
+func isExistingDir(p string) bool {
+	if p == "" || strings.HasPrefix(p, "-") {
+		return false
 	}
+	info, err := os.Stat(p)
+	return err == nil && info.IsDir()
+}
 
-	maxLen := 0
-	for _, g := range groups {
-		for _, c := range g.cmds {
-			if len(c) > maxLen {
-				maxLen = len(c)
-			}
+func isChatFlag(arg string) bool {
+	for _, p := range []string{"-model", "--model", "-effort", "--effort"} {
+		if arg == p || strings.HasPrefix(arg, p+"=") {
+			return true
 		}
 	}
+	return false
+}
 
-	for _, g := range groups {
-		fmt.Fprintf(os.Stderr, "%s\n", color.Cyan(g.title))
-		for _, c := range g.cmds {
-			key := "usage_cmd_" + strings.ReplaceAll(c, "-", "_")
-			fmt.Fprintf(os.Stderr, "  %s  %s\n",
-				color.Green(fmt.Sprintf("%-*s", maxLen, c)),
-				color.Gray(i18n.T(key)))
-		}
+func dispatchCLI(args []string) {
+	// Default command: bare `stai` enters interactive `stai chat`.
+	if len(args) == 0 {
+		cmdChat(nil)
+		return
 	}
-	fmt.Fprint(os.Stderr, "\n"+i18n.T("usage_footer"))
+
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "gen":
+		cmdGen(rest)
+	case "pr":
+		cmdPR(rest)
+	case "pr-title":
+		cmdPRTitle(rest)
+	case "review-branch":
+		cmdReviewBranch(rest)
+	case "stash-msg":
+		cmdStashMsg(rest)
+	case "explain":
+		cmdExplain(rest)
+	case "why":
+		cmdWhy(rest)
+	case "chat":
+		cmdChat(rest)
+	case "split":
+		cmdSplit(rest)
+	case "squash-msg":
+		cmdSquashMsg(rest)
+	case "changelog":
+		cmdChangelog(rest)
+	case "hook":
+		cmdHook(rest)
+	case "review":
+		cmdReview(rest)
+	case "apply-fixes":
+		cmdApplyFixes(rest)
+	case "mcp":
+		cmdMCP(rest)
+	case "mergetool":
+		cmdMergetool(rest)
+	case "install":
+		cmdInstall(rest)
+	case "uninstall":
+		cmdUninstall(rest)
+	case "config":
+		cmdConfig(rest)
+	case "doctor":
+		cmdDoctor(rest)
+	case "version", "-v", "--version":
+		fmt.Println(version)
+	case "help", "-h", "--help":
+		printHelp(os.Stdout)
+	default:
+		if isChatFlag(cmd) || isExistingDir(cmd) {
+			cmdChat(args)
+			return
+		}
+		fmt.Fprintf(os.Stderr, "stai: "+color.Red(i18n.T("unknown_command"))+"\n", cmd)
+		fmt.Fprintln(os.Stderr, color.Gray(i18n.T("usage_try_help")))
+		exitFunc(2)
+	}
 }

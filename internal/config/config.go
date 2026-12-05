@@ -242,9 +242,10 @@ type PR struct {
 }
 
 type Chat struct {
-	Model       string   // optional model override for stai chat; empty inherits [provider]
-	Temperature *float64 // nil inherits provider.temperature
-	MaxHistory  int      // max conversation turns retained in stai chat (default 20)
+	Model           string   // optional model override for stai chat; empty inherits [provider]
+	Temperature     *float64 // nil inherits provider.temperature
+	MaxHistory      int      // max conversation turns retained in stai chat (default 20)
+	ReasoningEffort string   // optional reasoning_effort ("off", "low", "medium", "high"); "off" omits the field
 }
 
 type Config struct {
@@ -299,7 +300,8 @@ func Default() Config {
 			Bundle:            true,
 		},
 		Chat: Chat{
-			MaxHistory: 20,
+			MaxHistory:      20,
+			ReasoningEffort: "off",
 		},
 		PrePush: PrePush{
 			BaseRef: "origin/main",
@@ -431,6 +433,9 @@ func (cfg Config) validate() error {
 	if cfg.Chat.MaxHistory < 1 {
 		return errors.New("chat.max_history must be at least 1")
 	}
+	if _, ok := NormalizeReasoningEffort(cfg.Chat.ReasoningEffort); !ok {
+		return fmt.Errorf("chat.reasoning_effort %q is not supported (use off, low, medium, or high)", cfg.Chat.ReasoningEffort)
+	}
 	if cfg.Review.Concurrency < 1 {
 		return errors.New("review.concurrency must be at least 1")
 	}
@@ -491,5 +496,8 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("STAI_REDACT_SECRETS"); v != "" {
 		cfg.Security.RedactSecrets = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("STAI_REASONING_EFFORT"); v != "" {
+		cfg.Chat.ReasoningEffort = strings.ToLower(strings.TrimSpace(v))
 	}
 }

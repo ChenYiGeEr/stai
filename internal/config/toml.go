@@ -223,6 +223,8 @@ func set(cfg *Config, section, key, raw string) error {
 		err = setFloatPtr(raw, &cfg.Chat.Temperature)
 	case "chat.max_history":
 		err = setInt(raw, &cfg.Chat.MaxHistory)
+	case "chat.reasoning_effort":
+		err = setString(raw, &cfg.Chat.ReasoningEffort)
 	case "pre_push.base_ref":
 		err = setString(raw, &cfg.PrePush.BaseRef)
 	case "pre_push.strict":

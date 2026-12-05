@@ -66,6 +66,7 @@ type Client struct {
 	sessionID           string                           // one per run, so providers can group a conversation
 	Lang                string                           // optional per-client output language ("zh-CN" or "en"); empty falls back to SetLang
 	Temperature         float64                          // request temperature; 0 = deterministic. Some models only accept 1 — set it via config.
+	ReasoningEffort     string                           // optional OpenAI reasoning_effort ("low", "medium", "high"); empty/"off" omits the field
 	Logf                func(format string, args ...any) // optional debug log; nil means silent
 	OnStreamDelta       func(delta string)               // optional streaming callback for single-shot long-form generators
 	RedactSecrets       bool                             // redact detected credentials before sending prompts to the provider
@@ -153,11 +154,20 @@ type chatMessage struct {
 }
 
 type chatRequest struct {
-	Model       string        `json:"model"`
-	Messages    []chatMessage `json:"messages"`
-	Temperature float64       `json:"temperature"`
-	Stream      bool          `json:"stream"`
-	Seed        *int64        `json:"seed,omitempty"`
+	Model           string        `json:"model"`
+	Messages        []chatMessage `json:"messages"`
+	Temperature     float64       `json:"temperature"`
+	Stream          bool          `json:"stream"`
+	Seed            *int64        `json:"seed,omitempty"`
+	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+}
+
+func (c *Client) apiReasoningEffort() string {
+	v := strings.ToLower(strings.TrimSpace(c.ReasoningEffort))
+	if v == "" || v == "off" || v == "default" || v == "none" {
+		return ""
+	}
+	return v
 }
 
 type usagePayload struct {
@@ -210,11 +220,12 @@ func (c *Client) sanitizeMessages(messages []chatMessage) []chatMessage {
 func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) (string, error) {
 	messages = c.sanitizeMessages(messages)
 	body, err := json.Marshal(chatRequest{
-		Model:       c.model,
-		Messages:    messages,
-		Temperature: c.Temperature,
-		Stream:      false,
-		Seed:        seed,
+		Model:           c.model,
+		Messages:        messages,
+		Temperature:     c.Temperature,
+		Stream:          false,
+		Seed:            seed,
+		ReasoningEffort: c.apiReasoningEffort(),
 	})
 	if err != nil {
 		return "", err
@@ -387,11 +398,12 @@ func (c *Client) chatText(ctx context.Context, messages []chatMessage) (string, 
 func (c *Client) chatStream(ctx context.Context, messages []chatMessage, seed *int64, onDelta func(string)) (string, int64, error) {
 	messages = c.sanitizeMessages(messages)
 	body, err := json.Marshal(chatRequest{
-		Model:       c.model,
-		Messages:    messages,
-		Temperature: c.Temperature,
-		Stream:      true,
-		Seed:        seed,
+		Model:           c.model,
+		Messages:        messages,
+		Temperature:     c.Temperature,
+		Stream:          true,
+		Seed:            seed,
+		ReasoningEffort: c.apiReasoningEffort(),
 	})
 	if err != nil {
 		return "", 0, err

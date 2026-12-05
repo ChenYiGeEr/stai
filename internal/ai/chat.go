@@ -27,6 +27,13 @@ func (c *Client) SetModel(model string) {
 	}
 }
 
+// SetReasoningEffort sets the OpenAI reasoning_effort level on this client.
+func (c *Client) SetReasoningEffort(effort string) {
+	if c != nil {
+		c.ReasoningEffort = strings.TrimSpace(effort)
+	}
+}
+
 // ChatSystemPrompt builds the bilingual system prompt for `stai chat`,
 // grounding the assistant in the repository's live git snapshot while
 // enforcing prompt-injection boundaries and safe-git command guidance.

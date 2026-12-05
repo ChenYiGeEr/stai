@@ -26,6 +26,7 @@ type chatSettingItem struct {
 	Key     string
 	Kind    settingKind
 	Options []string
+	DescKey string
 	Get     func(config.Config) string
 }
 
@@ -39,71 +40,98 @@ func chatSettingItems() []chatSettingItem {
 	return []chatSettingItem{
 		{
 			Section: "global", Key: "lang", Kind: settingEnum, Options: []string{"zh-CN", "en"},
-			Get: func(c config.Config) string { return c.Global.Lang },
+			DescKey: "chat_setting_desc_global_lang",
+			Get:     func(c config.Config) string { return c.Global.Lang },
 		},
 		{
 			Section: "provider", Key: "base_url", Kind: settingString,
-			Get: func(c config.Config) string { return c.Provider.BaseURL },
+			DescKey: "chat_setting_desc_provider_base_url",
+			Get:     func(c config.Config) string { return c.Provider.BaseURL },
 		},
 		{
 			Section: "provider", Key: "api_key", Kind: settingSecret,
-			Get: func(c config.Config) string { return c.Provider.APIKey },
+			DescKey: "chat_setting_desc_provider_api_key",
+			Get:     func(c config.Config) string { return c.Provider.APIKey },
 		},
 		{
 			Section: "provider", Key: "model", Kind: settingString,
-			Get: func(c config.Config) string { return c.Provider.Model },
+			DescKey: "chat_setting_desc_provider_model",
+			Get:     func(c config.Config) string { return c.Provider.Model },
 		},
 		{
 			Section: "provider", Key: "timeout_seconds", Kind: settingInt,
-			Get: func(c config.Config) string { return strconv.Itoa(c.Provider.TimeoutSec) },
+			DescKey: "chat_setting_desc_provider_timeout",
+			Get:     func(c config.Config) string { return strconv.Itoa(c.Provider.TimeoutSec) },
 		},
 		{
 			Section: "provider", Key: "temperature", Kind: settingFloat,
-			Get: func(c config.Config) string { return strconv.FormatFloat(c.Provider.Temperature, 'f', -1, 64) },
+			DescKey: "chat_setting_desc_provider_temperature",
+			Get:     func(c config.Config) string { return strconv.FormatFloat(c.Provider.Temperature, 'f', -1, 64) },
 		},
 		{
 			Section: "chat", Key: "model", Kind: settingString,
-			Get: func(c config.Config) string { return c.Chat.Model },
+			DescKey: "chat_setting_desc_chat_model",
+			Get:     func(c config.Config) string { return c.Chat.Model },
 		},
 		{
 			Section: "chat", Key: "temperature", Kind: settingFloat,
-			Get: func(c config.Config) string { return optFloat(c.Chat.Temperature) },
+			DescKey: "chat_setting_desc_chat_temperature",
+			Get:     func(c config.Config) string { return optFloat(c.Chat.Temperature) },
 		},
 		{
 			Section: "chat", Key: "max_history", Kind: settingInt,
-			Get: func(c config.Config) string { return strconv.Itoa(c.Chat.MaxHistory) },
+			DescKey: "chat_setting_desc_chat_max_history",
+			Get:     func(c config.Config) string { return strconv.Itoa(c.Chat.MaxHistory) },
+		},
+		{
+			Section: "chat", Key: "reasoning_effort", Kind: settingEnum, Options: []string{"off", "low", "medium", "high"},
+			DescKey: "chat_setting_desc_chat_reasoning_effort",
+			Get: func(c config.Config) string {
+				if norm, ok := config.NormalizeReasoningEffort(c.Chat.ReasoningEffort); ok {
+					return norm
+				}
+				return "off"
+			},
 		},
 		{
 			Section: "review", Key: "model", Kind: settingString,
-			Get: func(c config.Config) string { return c.Review.Model },
+			DescKey: "chat_setting_desc_review_model",
+			Get:     func(c config.Config) string { return c.Review.Model },
 		},
 		{
 			Section: "review", Key: "strict", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.Review.Strict) },
+			DescKey: "chat_setting_desc_review_strict",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.Review.Strict) },
 		},
 		{
 			Section: "review", Key: "suggest_fixes", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.Review.SuggestFixes) },
+			DescKey: "chat_setting_desc_review_suggest_fixes",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.Review.SuggestFixes) },
 		},
 		{
 			Section: "review", Key: "deterministic", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.Review.Deterministic) },
+			DescKey: "chat_setting_desc_review_deterministic",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.Review.Deterministic) },
 		},
 		{
 			Section: "review", Key: "cache", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.Review.Cache) },
+			DescKey: "chat_setting_desc_review_cache",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.Review.Cache) },
 		},
 		{
 			Section: "pre_push", Key: "base_ref", Kind: settingString,
-			Get: func(c config.Config) string { return c.PrePush.BaseRef },
+			DescKey: "chat_setting_desc_pre_push_base_ref",
+			Get:     func(c config.Config) string { return c.PrePush.BaseRef },
 		},
 		{
 			Section: "pre_push", Key: "strict", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.PrePush.Strict) },
+			DescKey: "chat_setting_desc_pre_push_strict",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.PrePush.Strict) },
 		},
 		{
 			Section: "security", Key: "redact_secrets", Kind: settingBool,
-			Get: func(c config.Config) string { return strconv.FormatBool(c.Security.RedactSecrets) },
+			DescKey: "chat_setting_desc_security_redact_secrets",
+			Get:     func(c config.Config) string { return strconv.FormatBool(c.Security.RedactSecrets) },
 		},
 	}
 }

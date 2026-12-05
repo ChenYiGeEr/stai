@@ -13,7 +13,9 @@ import (
 // so chat model switches never mutate `stai gen` / `stai review` defaults or
 // team-shared `.stai.toml` files.
 type ChatState struct {
-	LastModel string `json:"last_model,omitempty"`
+	LastModel     string         `json:"last_model,omitempty"`
+	LastEffort    string         `json:"last_effort,omitempty"`
+	CommandCounts map[string]int `json:"command_counts,omitempty"`
 }
 
 // ChatStatePath returns the path to ~/.config/stai/chat-state.json.
@@ -46,6 +48,17 @@ func LoadChatStateAt(path string) ChatState {
 		return ChatState{}
 	}
 	s.LastModel = strings.TrimSpace(s.LastModel)
+	s.LastEffort = strings.TrimSpace(s.LastEffort)
+	if len(s.CommandCounts) > 0 {
+		clean := make(map[string]int, len(s.CommandCounts))
+		for k, v := range s.CommandCounts {
+			k = strings.ToLower(strings.TrimSpace(k))
+			if k != "" && v > 0 {
+				clean[k] = v
+			}
+		}
+		s.CommandCounts = clean
+	}
 	return s
 }
 
@@ -112,4 +125,40 @@ func ResolveChatModel(cfg Config, cliModel, envModel, lastModel string) string {
 		}
 	}
 	return ""
+}
+
+// NormalizeReasoningEffort canonicalizes a reasoning effort string to one of
+// "off", "low", "medium", or "high". Empty string normalizes to "off".
+func NormalizeReasoningEffort(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "off", "default", "none":
+		return "off", true
+	case "low":
+		return "low", true
+	case "medium", "med":
+		return "medium", true
+	case "high":
+		return "high", true
+	default:
+		return "", false
+	}
+}
+
+// ResolveChatEffort returns the effective reasoning effort for `stai chat` in
+// strict precedence order:
+//  1. explicit CLI `-effort` flag
+//  2. STAI_REASONING_EFFORT environment variable
+//  3. last effort selected via `/effort` in chat-state.json
+//  4. `[chat] reasoning_effort` from config
+//  5. default "off"
+func ResolveChatEffort(cfg Config, cliEffort, envEffort, lastEffort string) string {
+	for _, candidate := range []string{cliEffort, envEffort, lastEffort, cfg.Chat.ReasoningEffort} {
+		if strings.TrimSpace(candidate) == "" {
+			continue
+		}
+		if norm, ok := NormalizeReasoningEffort(candidate); ok {
+			return norm
+		}
+	}
+	return "off"
 }

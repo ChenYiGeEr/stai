@@ -109,4 +109,33 @@ func TestChatStatePersistenceAndPrecedence(t *testing.T) {
 	if got := ResolveChatModel(cfg, "", "", ""); got != "provider-model" {
 		t.Errorf("provider.model fallback got %q", got)
 	}
+
+	// Reasoning effort persistence & precedence
+	if err := SaveChatStateAt(path, ChatState{LastModel: "model-A", LastEffort: "high"}); err != nil {
+		t.Fatalf("SaveChatStateAt effort: %v", err)
+	}
+	loaded2 := LoadChatStateAt(path)
+	if loaded2.LastModel != "model-A" || loaded2.LastEffort != "high" {
+		t.Fatalf("loaded2 = %+v", loaded2)
+	}
+	cfg.Chat.ReasoningEffort = "high"
+	if got := ResolveChatEffort(cfg, "low", "medium", "off"); got != "low" {
+		t.Errorf("cli effort precedence got %q", got)
+	}
+	if got := ResolveChatEffort(cfg, "", "medium", "off"); got != "medium" {
+		t.Errorf("env effort precedence got %q", got)
+	}
+	if got := ResolveChatEffort(cfg, "", "", "off"); got != "off" {
+		t.Errorf("explicit lastEffort=off must override config high, got %q", got)
+	}
+	if got := ResolveChatEffort(cfg, "", "", ""); got != "high" {
+		t.Errorf("config effort fallback got %q", got)
+	}
+	cfg.Chat.ReasoningEffort = ""
+	if got := ResolveChatEffort(cfg, "", "", ""); got != "off" {
+		t.Errorf("default effort got %q", got)
+	}
+	if _, ok := NormalizeReasoningEffort("ultra"); ok {
+		t.Errorf("expected 'ultra' to be rejected")
+	}
 }

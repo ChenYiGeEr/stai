@@ -339,19 +339,22 @@ stai why -limit 15 cmd/stai/mcp.go:40
   summarizes why the code was introduced and how it evolved;
 - Streams on interactive TTYs and copies the summary to the clipboard.
 
-#### Interactive repository chat (`stai chat`)
+#### Interactive repository chat (`stai` / `stai chat`)
 
 ```bash
-stai chat                   # start interactive chat in the current git repo
-stai chat /path/to/repo     # target a specific local git repo (errors if not a git repo)
-stai chat -model gpt-4o     # override model for this session
+stai                              # default command: launch interactive chat in current git repo
+stai /path/to/repo                # target a specific local git repo (errors if not a git repo)
+stai -model gpt-5.4 -effort high  # override model & reasoning effort for this session
+stai --help                       # view rich grouped help, examples, and config summary
 ```
 
-- Built with Charm Bubble Tea inline TUI (preserving native terminal scrolling and text selection), grounded in a live repository snapshot (branch, upstream ahead/behind, `status`, last 20 commits, branches, stashes, and `reflog`);
-- Displays the active repository and model in the status bar; `/model` fetches provider models interactively or switches via `/model <name>` and remembers your choice in `~/.config/stai/chat-state.json` without modifying `config.toml` (`/model reset` reverts to config default);
-- `/settings` (alias `/config`) edits common `~/.config/stai/config.toml` keys live inside the TUI while preserving comments and `0600` permissions;
-- `!git <args...>` executes git commands directly without a shell (blocking `; | && $()` injection), prompts `[y/N]` before destructive operations (`reset --hard`, `push -f`, `clean -fd`, `branch -D`, `rebase`, etc.), hands over TTY for interactive git subcommands (`commit`, `rebase -i`, `add -p`), and feeds redacted, bounded output back to the conversation while refreshing the snapshot;
-- Built-in slash command aliases: `/run` (`/exec`, `/execute`), `/diff` (`/changes`), `/show <sha>`, `/refresh` (`/reload`), `/clear` (`/reset`), `/help` (`/?`), `/exit` (`/quit`, `/q`).
+- Full-screen Charm Bubble Tea TUI featuring a 3D gradient `STAI` banner, full-width color-coded top/bottom dividers (`you` sky-blue right, `stai` violet left, `!git` amber right), pinned bottom composer, simultaneous mouse-wheel scrolling and in-viewport drag-to-copy (CJK & ANSI aware), and a live repository snapshot (branch, ahead/behind, `status`, last 20 commits, branches, stashes, and `reflog`);
+- Rich per-message metadata headers (`you` send time, `stai` model/effort/response time/latency/token count, `!git` timestamp/latency/exit status) plus `[1]`/`[2]` numbered suggested command lists inside AI replies;
+- Typing `/` opens a frequency-sorted bilingual slash-command palette (persisted in `~/.config/stai/chat-state.json`), and typing `/run ` opens a numbered picker for suggested commands;
+- `/model [name] [effort]` switches both model and OpenAI `reasoning_effort` (interactive 2-step flow or 2-arg command) with cross-session memory; `/effort` (`/think`, `/reasoning`) adjusts effort independently (`off` omits `reasoning_effort`);
+- `/settings` (alias `/config`) edits common `~/.config/stai/config.toml` keys live with localized descriptions for every setting, preserving comments and `0600` permissions;
+- `!git <args...>` runs git directly without a shell (blocking `; | && $()`), prompts `[y/N]` before destructive operations, hands over TTY for interactive git subcommands (`commit`, `commit -e`, `rebase -i`, `add -p`), and feeds redacted, bounded output back into conversation history;
+- Built-in aliases: `/run` (`/exec`, `/execute`), `/copy` (`/cp`, `/yank`), `/effort` (`/think`, `/reasoning`), `/diff` (`/changes`), `/show <sha>`, `/refresh` (`/reload`), `/clear` (`/reset`), `/help` (`/?`), `/exit` (`/quit`, `/q`).
 
 #### Branch squash message (`stai squash-msg`)
 

@@ -254,19 +254,22 @@ stai why -limit 15 cmd/stai/mcp.go:40
 - 基于 `git log -L` 追踪目标文件行号范围的演化历史，总结最初引入原因、关键演进节点与当前实现背后的上下文；
 - 结果支持流式输出并复制到剪贴板。
 
-#### 仓库交互式 AI 对话（`stai chat`）
+#### 仓库交互式 AI 对话（`stai` / `stai chat`）
 
 ```bash
-stai chat                   # 对当前 git 仓库进入交互对话
-stai chat /path/to/repo     # 指定本机 git 仓库路径（非 git 仓库将直接报错退出）
-stai chat -model gpt-4o     # 单次覆盖对话模型
+stai                        # 默认命令：对当前 git 仓库直接进入交互对话
+stai /path/to/repo          # 指定本机 git 仓库路径（非 git 仓库将直接报错退出）
+stai -model gpt-5.4 -effort high  # 单次覆盖对话模型与思考强度
+stai --help                 # 查看全部子命令、示例与配置说明
 ```
 
-- 基于 Charm Bubble Tea 内联 TUI（保留终端原生滚轮与划词复制），启动时自动加载仓库实时状态快照（当前分支、ahead/behind、`status`、最近 20 条提交、分支、stash 与 `reflog`）；
-- 状态栏实时展示仓库分支与当前模型，输入 `/model` 可交互拉取模型列表或 `/model <name>` 切换并持久记住（存 `~/.config/stai/chat-state.json`，不改动 `config.toml` 默认模型，下次进入 `stai chat` 自动沿用；`/model reset` 恢复默认）；
-- 输入 `/settings`（别名 `/config`）可在 TUI 中直接查看/修改 `~/.config/stai/config.toml` 常用配置（保留全部注释、原子写入 `0600` 权限、实时生效）；
-- 输入 `!git <args...>` 在目标仓库直接执行 git 命令（不经过 shell 防注入；高危命令如 `reset --hard`、`push -f`、`clean -fd`、`branch -D`、`rebase` 强制 `[y/N]` 二次确认；交互式子命令如 `commit`/`rebase -i`/`add -p` 自动移交 TTY；执行输出脱敏截断后回灌对话并刷新快照）；
-- 常用斜杠指令支持习惯别名：`/run`（`/exec`、`/execute`）回填模型建议命令、`/diff`（`/changes`）、`/show <sha>`、`/refresh`（`/reload`）、`/clear`（`/reset`）、`/help`（`/?`）、`/exit`（`/quit`、`/q`）。
+- 基于 Charm Bubble Tea 全屏 TUI（3D 渐变 `STAI` Banner、通栏蓝/紫/黄三色上下分割线、底部固定无框输入区与常驻状态栏）：同时支持鼠标滚轮滚动与左键拖选自动复制（兼容中文双宽字符与 ANSI 色彩），启动时自动加载仓库实时状态快照（当前分支、ahead/behind、`status`、最近 20 条提交、分支、stash 与 `reflog`）；
+- 消息头展示完整元数据：`you` 靠右带发送时间、`stai` 靠左带模型/思考强度/响应时间/耗时/token 数、`!git` 靠右带执行时间/耗时/状态；AI 回复附带 `[1]`、`[2]` 可执行命令编号清单；
+- 输入 `/` 弹出按使用频率持久排序的双语指令补全面板，输入 `/run ` 弹出带编号的建议命令选择器；
+- `/model [name] [effort]` 支持交互两步切换模型与思考强度并跨会话记忆（存 `~/.config/stai/chat-state.json`，不改动 `config.toml` 默认模型；`/effort` 可单独调思考强度，`off` 不发送 `reasoning_effort` 字段）；
+- `/settings`（别名 `/config`）交互查看/修改 `~/.config/stai/config.toml`（每项附带中文/英文用途说明、保留全部注释与行尾注释、原子写入 `0600` 权限并立即生效）；
+- `!git <args...>` 在目标仓库直接执行 git 命令（不经过 shell 防注入；高危命令强制 `[y/N]` 二次确认；交互式子命令如 `commit`/`commit -e`/`rebase -i`/`add -p` 自动移交 TTY；执行输出限幅脱敏后回灌对话并刷新快照）；
+- 常用斜杠指令支持习惯别名：`/run`（`/exec`、`/execute`）、`/copy`（`/cp`、`/yank` 一键复制最近回复/第 n 条命令/git 输出）、`/effort`（`/think`、`/reasoning`）、`/diff`（`/changes`）、`/show <sha>`、`/refresh`（`/reload`）、`/clear`（`/reset`）、`/help`（`/?`）、`/exit`（`/quit`、`/q`）。
 
 #### 分支 squash 信息生成（`stai squash-msg`）
 

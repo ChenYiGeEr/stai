@@ -78,3 +78,35 @@ func TestChatConversationRedactsAndStreams(t *testing.T) {
 		t.Errorf("secret redaction failed in ChatConversation:\n%s", seenBody)
 	}
 }
+
+func TestChatReasoningEffortPayload(t *testing.T) {
+	var seenPayloads []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var raw map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&raw)
+		seenPayloads = append(seenPayloads, raw)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(reply("ok"))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, "", "model-1", time.Minute)
+	c.SetReasoningEffort("off")
+	if _, err := c.ChatConversation(context.Background(), "sys", []ChatTurn{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	c.SetReasoningEffort("high")
+	if _, err := c.ChatConversation(context.Background(), "sys", []ChatTurn{{Role: "user", Content: "hi"}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(seenPayloads) != 2 {
+		t.Fatalf("got %d payloads, want 2", len(seenPayloads))
+	}
+	if _, exists := seenPayloads[0]["reasoning_effort"]; exists {
+		t.Errorf("reasoning_effort should be omitted when off, got %v", seenPayloads[0]["reasoning_effort"])
+	}
+	if got := seenPayloads[1]["reasoning_effort"]; got != "high" {
+		t.Errorf("reasoning_effort = %v, want high", got)
+	}
+}
