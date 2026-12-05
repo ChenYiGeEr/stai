@@ -83,7 +83,7 @@ func Run(ctx context.Context, opt Options) int {
 	}
 	kind, err := classify(opt)
 	if err != nil {
-		fmt.Fprintf(opt.Out, i18n.T("mergetool_read_failed", err)+"\n")
+		fmt.Fprintln(opt.Out, i18n.T("mergetool_read_failed", err))
 		return 1
 	}
 	switch kind {
@@ -99,7 +99,7 @@ func Run(ctx context.Context, opt Options) int {
 
 	data, err := os.ReadFile(opt.Merged)
 	if err != nil {
-		fmt.Fprintf(opt.Out, i18n.T("mergetool_read_failed", err)+"\n")
+		fmt.Fprintln(opt.Out, i18n.T("mergetool_read_failed", err))
 		return 1
 	}
 	st := newState(data)
@@ -228,7 +228,7 @@ func (st *state) edit(opt Options, haveRec bool) step {
 	}
 	pre := st.render()
 	if err := writeFile(opt.Merged, pre); err != nil {
-		fmt.Fprintf(opt.Out, i18n.T("mergetool_write_failed", err)+"\n")
+		fmt.Fprintln(opt.Out, i18n.T("mergetool_write_failed", err))
 		writePrompt(opt.Out, haveRec)
 		return stepStay
 	}
@@ -237,7 +237,7 @@ func (st *state) edit(opt Options, haveRec bool) step {
 		if errors.Is(err, ErrNoEditor) {
 			fmt.Fprintln(opt.Out, i18n.T("mergetool_no_editor"))
 		} else {
-			fmt.Fprintf(opt.Out, i18n.T("mergetool_editor_failed", err)+"\n")
+			fmt.Fprintln(opt.Out, i18n.T("mergetool_editor_failed", err))
 		}
 		writePrompt(opt.Out, haveRec)
 		return stepStay
@@ -245,7 +245,7 @@ func (st *state) edit(opt Options, haveRec bool) step {
 	post, err := os.ReadFile(opt.Merged)
 	if err != nil {
 		_ = writeFile(opt.Merged, pre)
-		fmt.Fprintf(opt.Out, i18n.T("mergetool_read_failed", err)+"\n")
+		fmt.Fprintln(opt.Out, i18n.T("mergetool_read_failed", err))
 		writePrompt(opt.Out, haveRec)
 		return stepStay
 	}
@@ -354,7 +354,7 @@ func (st *state) finish(opt Options) int {
 		code = 0
 	}
 	if err := persist(opt.Merged, out); err != nil {
-		fmt.Fprintf(opt.Out, i18n.T("mergetool_write_failed", err)+"\n")
+		fmt.Fprintln(opt.Out, i18n.T("mergetool_write_failed", err))
 		return 1
 	}
 	if code == 0 {

@@ -217,6 +217,12 @@ func set(cfg *Config, section, key, raw string) error {
 		err = setString(raw, &cfg.Review.Model)
 	case "review.temperature":
 		err = setFloatPtr(raw, &cfg.Review.Temperature)
+	case "chat.model":
+		err = setString(raw, &cfg.Chat.Model)
+	case "chat.temperature":
+		err = setFloatPtr(raw, &cfg.Chat.Temperature)
+	case "chat.max_history":
+		err = setInt(raw, &cfg.Chat.MaxHistory)
 	case "pre_push.base_ref":
 		err = setString(raw, &cfg.PrePush.BaseRef)
 	case "pre_push.strict":

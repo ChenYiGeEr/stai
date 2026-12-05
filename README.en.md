@@ -25,6 +25,7 @@ variable overrides it temporarily.
 | Stash message generation | `stai stash-msg` | ✅ Available (M3-C) |
 | File / commit explanation | `stai explain <file>`, `stai explain -commit <sha>` | ✅ Available (M3-C) |
 | Code archaeology | `stai why <file>:<start>[,<end>]` | ✅ Available |
+| Interactive repo chat | `stai chat [-model <name>] [repo]` (TUI + `!git` exec + `/model` memory + `/settings`) | ✅ Available |
 | Commit split suggestion | `stai split` | ✅ Available (M3-C) |
 | Branch squash message | `stai squash-msg [-base <ref>]` | ✅ Available |
 | Changelog generation | `stai changelog [since]` | ✅ Available (M3-C) |
@@ -40,7 +41,7 @@ variable overrides it temporarily.
 - macOS (the SourceTree integration relies on `osascript`, `pbcopy` and
   SourceTree's `actions.plist`);
 - SourceTree (check version 4.2.21 (macOS));
-- Go 1.23+ (only for building from source);
+- Go 1.24+ (only for building from source; pure Go, CGO-free single static binary);
 - An OpenAI-compatible model endpoint — local Ollama by default
   (`http://localhost:11434/v1`), LM Studio or API gateways work too.
 
@@ -338,6 +339,20 @@ stai why -limit 15 cmd/stai/mcp.go:40
   summarizes why the code was introduced and how it evolved;
 - Streams on interactive TTYs and copies the summary to the clipboard.
 
+#### Interactive repository chat (`stai chat`)
+
+```bash
+stai chat                   # start interactive chat in the current git repo
+stai chat /path/to/repo     # target a specific local git repo (errors if not a git repo)
+stai chat -model gpt-4o     # override model for this session
+```
+
+- Built with Charm Bubble Tea inline TUI (preserving native terminal scrolling and text selection), grounded in a live repository snapshot (branch, upstream ahead/behind, `status`, last 20 commits, branches, stashes, and `reflog`);
+- Displays the active repository and model in the status bar; `/model` fetches provider models interactively or switches via `/model <name>` and remembers your choice in `~/.config/stai/chat-state.json` without modifying `config.toml` (`/model reset` reverts to config default);
+- `/settings` (alias `/config`) edits common `~/.config/stai/config.toml` keys live inside the TUI while preserving comments and `0600` permissions;
+- `!git <args...>` executes git commands directly without a shell (blocking `; | && $()` injection), prompts `[y/N]` before destructive operations (`reset --hard`, `push -f`, `clean -fd`, `branch -D`, `rebase`, etc.), hands over TTY for interactive git subcommands (`commit`, `rebase -i`, `add -p`), and feeds redacted, bounded output back to the conversation while refreshing the snapshot;
+- Built-in slash command aliases: `/run` (`/exec`, `/execute`), `/diff` (`/changes`), `/show <sha>`, `/refresh` (`/reload`), `/clear` (`/reset`), `/help` (`/?`), `/exit` (`/quit`, `/q`).
+
 #### Branch squash message (`stai squash-msg`)
 
 ```bash
@@ -443,6 +458,11 @@ cache = true                                     # enable .git/stai-review-cache
 [hook]
 timeout_seconds = 120
 
+[chat]
+# model = ""              # optional default model for stai chat (/model remembers last choice in chat-state.json)
+# temperature = 0.2       # empty inherits provider.temperature
+# max_history = 20        # max conversation turns retained
+
 [pre_push]
 base_ref = "origin/main"  # comparison baseline for PR descriptions, branch review and the pre-push hook
 strict = false            # true: review the branch diff before git push and block on high findings
@@ -510,6 +530,9 @@ you want English menu items.
 | `review.base_url` / `review.api_key` / `review.model` | inherit `[provider]` | Review-only model overrides; lets review use a big model while gen stays on the fast local one |
 | `review.temperature` | inherit `provider.temperature` | Set only when the review model restricts temperature (e.g. reasoning models that accept only `1`) |
 | `hook.timeout_seconds` | `120` | Overall hook timeout (seconds) for `prepare-commit-msg`, `pre-commit` and `pre-push` |
+| `chat.model` | inherit `provider.model` | Default model for `stai chat` (below `-model`, `STAI_MODEL`, and `chat-state.json`) |
+| `chat.temperature` | inherit `provider.temperature` | Separate sampling temperature for `stai chat` |
+| `chat.max_history` | `20` | Maximum conversation turns retained in `stai chat` |
 | `pre_push.base_ref` | `"origin/main"` | Comparison baseline for PR descriptions, branch review, squash-msg, and the pre-push hook |
 | `pre_push.strict` | `false` | `true`: review the branch diff before `git push` and block on high findings |
 | `pr.template_path` | `""` | Explicit PR template path (relative to repo root, symlink-contained); empty auto-discovers standard GitHub/GitLab templates |

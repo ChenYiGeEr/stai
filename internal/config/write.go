@@ -105,6 +105,197 @@ func FileInsecure() (bool, os.FileMode) {
 	return perm&0o077 != 0, perm
 }
 
+// UpdateGlobalKey updates or inserts `key = rawTOMLValue` inside `[section]`
+// of ~/.config/stai/config.toml while preserving all existing comments and
+// formatting. The resulting file is parsed and validated before atomically
+// replacing the target with 0600 permissions.
+func UpdateGlobalKey(section, key, rawTOMLValue string) error {
+	path := GlobalPath()
+	if path == "" {
+		return fmt.Errorf("cannot determine home directory")
+	}
+	return UpdateFileKey(path, section, key, rawTOMLValue)
+}
+
+// UpdateFileKey performs a comment-preserving in-place TOML key update on path,
+// creating the file (and parent directories) if absent.
+func UpdateFileKey(path, section, key, rawTOMLValue string) error {
+	section = strings.TrimSpace(section)
+	key = strings.TrimSpace(key)
+	rawTOMLValue = strings.TrimSpace(rawTOMLValue)
+	if section == "" || key == "" || rawTOMLValue == "" {
+		return fmt.Errorf("section, key, and value must be non-empty")
+	}
+	if strings.ContainsAny(rawTOMLValue, "\r\n") {
+		return fmt.Errorf("value must be a single line")
+	}
+
+	var existing string
+	if data, err := os.ReadFile(path); err == nil {
+		existing = string(data)
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+
+	updated := patchTOMLKey(existing, section, key, rawTOMLValue)
+
+	// Validate the patched file before committing it to disk.
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".stai-config-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.WriteString(updated); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return err
+	}
+
+	probe := Default()
+	if err := loadFile(&probe, tmpName); err != nil {
+		return fmt.Errorf("invalid config update %s.%s: %w", section, key, err)
+	}
+	if err := probe.validate(); err != nil {
+		return fmt.Errorf("invalid config update %s.%s: %w", section, key, err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
+}
+
+// patchTOMLKey rewrites key inside [section] while preserving comments and
+// unrelated sections. Priority inside [section]:
+//  1. Replace an existing active `key = ...` line.
+//  2. Uncomment and replace a commented `# key = ...` line.
+//  3. Insert `key = ...` at the end of `[section]`.
+//  4. Append a new `[section]` block when absent.
+func patchTOMLKey(src, section, key, rawVal string) string {
+	newLine := key + " = " + rawVal
+	if strings.TrimSpace(src) == "" {
+		return fmt.Sprintf("[%s]\n%s\n", section, newLine)
+	}
+
+	hadTrailingNL := strings.HasSuffix(src, "\n")
+	lines := strings.Split(strings.TrimSuffix(src, "\n"), "\n")
+
+	secStart, secEnd := -1, len(lines)
+	for i, line := range lines {
+		t := strings.TrimSpace(stripComment(line))
+		if strings.HasPrefix(t, "[[") && strings.HasSuffix(t, "]]") {
+			if secStart >= 0 {
+				secEnd = i
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+			name := strings.TrimSpace(t[1 : len(t)-1])
+			if secStart >= 0 {
+				secEnd = i
+				break
+			}
+			if name == section {
+				secStart = i
+			}
+		}
+	}
+
+	if secStart < 0 {
+		out := strings.TrimRight(src, "\n")
+		return fmt.Sprintf("%s\n\n[%s]\n%s\n", out, section, newLine)
+	}
+
+	commentedIdx := -1
+	lastContentIdx := secStart
+	for i := secStart + 1; i < secEnd; i++ {
+		trimmed := strings.TrimSpace(lines[i])
+		if trimmed != "" {
+			lastContentIdx = i
+		}
+		// Match active `key = ...`
+		if k, _, ok := strings.Cut(stripComment(trimmed), "="); ok && strings.TrimSpace(k) == key {
+			if cmt := trailingComment(trimmed); cmt != "" {
+				lines[i] = newLine + " " + cmt
+			} else {
+				lines[i] = newLine
+			}
+			res := strings.Join(lines, "\n")
+			if hadTrailingNL || !strings.HasSuffix(res, "\n") {
+				res += "\n"
+			}
+			return res
+		}
+		// Remember first commented `# key = ...`
+		if commentedIdx < 0 && strings.HasPrefix(trimmed, "#") {
+			uncommented := strings.TrimSpace(strings.TrimPrefix(trimmed, "#"))
+			if k, _, ok := strings.Cut(uncommented, "="); ok && strings.TrimSpace(k) == key {
+				commentedIdx = i
+			}
+		}
+	}
+
+	if commentedIdx >= 0 {
+		lines[commentedIdx] = newLine
+	} else {
+		insertAt := lastContentIdx + 1
+		lines = append(lines, "")
+		copy(lines[insertAt+1:], lines[insertAt:])
+		lines[insertAt] = newLine
+	}
+	res := strings.Join(lines, "\n")
+	if hadTrailingNL || !strings.HasSuffix(res, "\n") {
+		res += "\n"
+	}
+	return res
+}
+
+// trailingComment returns any trailing unquoted `# ...` comment on a TOML line.
+func trailingComment(s string) string {
+	var quote byte
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if quote == '"' && escaped {
+				escaped = false
+				continue
+			}
+			if quote == '"' && c == '\\' {
+				escaped = true
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '"', '\'':
+			quote = c
+		case '#':
+			return strings.TrimSpace(s[i:])
+		}
+	}
+	return ""
+}
+
 const configTemplateZH = `# stai 配置文件
 # 生效顺序(低到高): 内置默认值 < 本文件 < 仓库级 .stai.toml < 环境变量
 # 文档: 见 README.md / README.en.md
@@ -180,6 +371,14 @@ model = %q
 # model = ""
 # 独立采样温度,不填则继承 provider.temperature
 # temperature = 0.7
+
+[chat]
+# stai chat 专用默认模型(留空继承 provider.model;交互中 /model 切换会单独记在 chat-state.json)
+# model = ""
+# 独立采样温度,不填则继承 provider.temperature
+# temperature = 0.2
+# 对话保留的最大轮数
+# max_history = 20
 
 [pre_push]
 # 分支审查的对比基准
@@ -316,6 +515,14 @@ model = %q
 # model = ""
 # Separate sampling temperature; empty inherits provider.temperature
 # temperature = 0.7
+
+[chat]
+# Optional default model for stai chat (empty inherits provider.model; /model switches persist in chat-state.json)
+# model = ""
+# Separate sampling temperature; empty inherits provider.temperature
+# temperature = 0.2
+# Maximum conversation turns retained in stai chat
+# max_history = 20
 
 [pre_push]
 # Base ref for branch reviews

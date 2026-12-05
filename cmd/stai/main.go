@@ -86,6 +86,8 @@ func main() {
 		cmdExplain(args)
 	case "why":
 		cmdWhy(args)
+	case "chat":
+		cmdChat(args)
 	case "split":
 		cmdSplit(args)
 	case "squash-msg":
@@ -131,7 +133,7 @@ func usage() {
 	}{
 		{i18n.T("usage_group_generate"), []string{"gen", "pr", "pr-title", "stash-msg", "split", "squash-msg", "changelog"}},
 		{i18n.T("usage_group_review"), []string{"review", "review-branch", "apply-fixes"}},
-		{i18n.T("usage_group_explain"), []string{"explain", "why"}},
+		{i18n.T("usage_group_explain"), []string{"explain", "why", "chat"}},
 		{i18n.T("usage_group_setup"), []string{"install", "uninstall", "config", "doctor", "mcp", "version"}},
 		{i18n.T("usage_group_system"), []string{"hook", "mergetool"}},
 	}

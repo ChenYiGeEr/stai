@@ -26,6 +26,7 @@ var zhCN = map[string]string{
 	"usage_cmd_review_branch": "AI 审查当前分支相对 base ref 的改动 (M3-B)。默认仅建议;-strict 以非零退出;-format json 输出结构化结果。",
 	"usage_cmd_explain":       "解释选中文件或历史提交 (M3-C)。接受 -file=$FILE、位置参数路径,或 -commit=<sha>。",
 	"usage_cmd_why":           "代码考古:追踪 <file>:<start>[,<end>] 的 git log -L 演化历史,解释这段代码为什么长这样",
+	"usage_cmd_chat":          "进入当前 git 仓库的交互式 AI 对话终端,支持 !git 直接执行、/model 切换记忆与 /settings 实时改配置",
 	"usage_cmd_install":       "写入 git 钩子并注册 SourceTree 自定义操作;首次运行会启动配置向导",
 	"usage_cmd_uninstall":     "移除 install 写入的一切(仅 stai 拥有的钩子和动作)",
 	"usage_cmd_config":        "重新运行配置向导或查看配置路径",
@@ -278,6 +279,58 @@ var zhCN = map[string]string{
 	"apply_fixes_quit":             "已退出。此前按 a 采纳的补丁已保留,其余未写入。",
 	"apply_fixes_hint":             "可以再运行 stai review 复查。不会自动复审。",
 	"apply_fixes_apply_failed":     "跳过: 写入失败 (%s)。已恢复该条涉及的文件,没有留下半应用的结果。",
+
+	// chat command
+	"usage_chat":                "用法: stai chat [-model <name>] [repo]",
+	"chat_not_git_repo":         "路径不是 git 仓库: %s",
+	"chat_no_tty":               "stai chat 需要交互式终端 (TTY)",
+	"chat_welcome":              "已进入仓库 %s (%s) · 模型: %s — 输入问题开始对话，!git ... 直接执行，/help 查看指令",
+	"chat_placeholder":          "输入关于此仓库的问题，!git ... 执行命令，或 /help 查看指令",
+	"chat_thinking":             "思考中...",
+	"chat_loading_models":       "正在获取可用模型列表...",
+	"chat_cancelled":            "已取消本轮生成。",
+	"chat_cleared":              "已清空对话历史（保留最新仓库快照）。",
+	"chat_refreshed":            "已刷新仓库状态快照 (%s)。",
+	"chat_bang_git_only":        "! 仅支持执行 git 命令（例如 !git status、!git commit -m \"...\"）",
+	"chat_bang_missing_subcmd":  "请提供具体的 git 子命令（例如 !git status）",
+	"chat_bang_no_shell":        "为安全起见，!git 不经过 shell，不支持 ; | && > < $() 等管道或串联语法",
+	"chat_bang_unclosed_quote":  "命令中存在未闭合的引号",
+	"chat_danger_reset_hard":    "将永久丢弃工作区与暂存区未提交改动",
+	"chat_danger_push_force":    "将强制覆盖或删除远端分支历史",
+	"chat_danger_clean":         "将永久删除未跟踪文件",
+	"chat_danger_branch_delete": "将强制删除分支（可能丢失未合并提交）",
+	"chat_danger_discard":       "将丢弃工作区未提交修改",
+	"chat_danger_rebase":        "将改写提交历史",
+	"chat_danger_rewrite":       "将改写或清理 Git 历史对象",
+	"chat_danger_prompt":        "高危操作确认: %s — 风险: %s。确认执行? [y/N]",
+	"chat_danger_aborted":       "已取消执行高危命令。",
+	"chat_no_suggested_cmd":     "当前还没有可执行的建议 git 命令。",
+	"chat_suggested_hint":       "建议命令: %s（输入 /run 回填执行）",
+	"chat_run_prefilled":        "已回填建议命令到输入框，核对后按回车执行。",
+	"chat_diff_injected":        "已将当前改动 diff 注入对话上下文（%d 字节）。",
+	"chat_diff_empty":           "当前工作区与暂存区没有改动可注入。",
+	"chat_show_usage":           "用法: /show <commit-sha>",
+	"chat_show_injected":        "已将提交 %s 详情注入对话上下文（%d 字节）。",
+	"chat_model_switched":       "已切换模型为 %s（已记住，下次进入 stai chat 自动沿用）。",
+	"chat_model_reset":          "已清除上次记忆的模型，恢复为配置默认模型: %s。",
+	"chat_model_picker_title":   "选择模型（↑/↓ 移动，Enter 确认，Esc 取消）",
+	"chat_model_fetch_failed":   "获取模型列表失败: %v（可直接用 /model <模型名> 手动切换）",
+	"chat_settings_title":       "全局配置 ~/.config/stai/config.toml（↑/↓ 移动，Enter 修改/切换，Esc 返回）",
+	"chat_settings_saved":       "已保存 %s.%s = %s 并立即生效。",
+	"chat_settings_edit_hint":   "编辑 %s.%s（Enter 保存，Esc 取消）:",
+	"chat_unknown_slash":        "未知指令 %q，输入 /help 查看所有可用指令。",
+	"chat_help_text": `可用指令（支持常用别名）:
+  !git <args...>              在当前仓库直接执行 git 命令（高危命令强制 [y/N] 确认）
+  /run [n]  (/exec, /execute) 回填模型建议的第 n 条（默认最后一条）git 命令到输入框
+  /model [name | reset]       查看/切换模型并记住供下次 stai chat 使用（reset 恢复默认）
+  /settings (/config)         交互修改 ~/.config/stai/config.toml 常用配置并立即生效
+  /diff     (/changes)        将当前工作树/暂存区 diff 注入对话上下文
+  /show <sha>                 将指定提交的详情注入对话上下文
+  /refresh  (/reload)         立即刷新仓库状态快照
+  /clear    (/reset)          清空历史对话（保留最新仓库快照）
+  /help     (/?)              显示本帮助
+  /exit     (/quit, /q)       退出对话（或空输入按 Ctrl+D）
+快捷键: Enter 发送 · Alt+Enter / Ctrl+J 换行 · ↑/↓ 历史输入 · Ctrl+C 中止回复`,
 }
 
 // en mirrors zhCN in English.
@@ -305,6 +358,7 @@ Usage:
 	"usage_cmd_review_branch": "AI review of the current branch against its base ref (M3-B). Advisory by default; -strict exits non-zero; -format json emits structured output.",
 	"usage_cmd_explain":       "Explain a selected file or historical commit (M3-C). Accepts -file=$FILE, a positional path, or -commit=<sha>.",
 	"usage_cmd_why":           "Code archaeology: trace git log -L history for <file>:<start>[,<end>] and explain why it looks the way it does",
+	"usage_cmd_chat":          "Interactive AI chat TUI grounded in the current git repository, with !git execution, /model memory, and /settings",
 	"usage_cmd_install":       "Write the git hooks and register the SourceTree custom actions; runs the config wizard on first use",
 	"usage_cmd_uninstall":     "Remove everything install wrote (stai-owned hooks and custom actions only)",
 	"usage_cmd_config":        "Re-run the config wizard or print the config path",
@@ -549,6 +603,58 @@ Disable hooks without uninstalling: STAI_DISABLE=1
 	"apply_fixes_quit":             "Quit. Entries already accepted with a were kept. Nothing else was written.",
 	"apply_fixes_hint":             "You can run stai review again. It will not re-review automatically.",
 	"apply_fixes_apply_failed":     "Skipped: write failed (%s). Files for this entry were restored. Nothing was left half-applied.",
+
+	// chat command
+	"usage_chat":                "usage: stai chat [-model <name>] [repo]",
+	"chat_not_git_repo":         "path is not a git repository: %s",
+	"chat_no_tty":               "stai chat requires an interactive terminal (TTY)",
+	"chat_welcome":              "Connected to %s (%s) · model: %s — ask about this repo, run !git ..., or type /help",
+	"chat_placeholder":          "Ask about this git repo, run !git ..., or type /help",
+	"chat_thinking":             "Thinking...",
+	"chat_loading_models":       "Fetching available models...",
+	"chat_cancelled":            "Generation cancelled.",
+	"chat_cleared":              "Conversation cleared (latest repository snapshot kept).",
+	"chat_refreshed":            "Repository snapshot refreshed (%s).",
+	"chat_bang_git_only":        "! only executes git commands (e.g. !git status, !git commit -m \"...\")",
+	"chat_bang_missing_subcmd":  "please specify a git subcommand (e.g. !git status)",
+	"chat_bang_no_shell":        "for safety, !git runs without a shell; operators like ; | && > < $() are not allowed",
+	"chat_bang_unclosed_quote":  "unclosed quote in command",
+	"chat_danger_reset_hard":    "permanently discards uncommitted changes",
+	"chat_danger_push_force":    "force-overwrites or deletes remote branch history",
+	"chat_danger_clean":         "permanently deletes untracked files",
+	"chat_danger_branch_delete": "force-deletes a branch (may lose unmerged commits)",
+	"chat_danger_discard":       "discards uncommitted working-tree changes",
+	"chat_danger_rebase":        "rewrites commit history",
+	"chat_danger_rewrite":       "rewrites or prunes Git history objects",
+	"chat_danger_prompt":        "Confirm dangerous command: %s — risk: %s. Proceed? [y/N]",
+	"chat_danger_aborted":       "Dangerous command cancelled.",
+	"chat_no_suggested_cmd":     "No suggested git command available yet.",
+	"chat_suggested_hint":       "Suggested: %s (type /run to pre-fill)",
+	"chat_run_prefilled":        "Pre-filled suggested command into input; review and press Enter to execute.",
+	"chat_diff_injected":        "Injected current diff into conversation context (%d bytes).",
+	"chat_diff_empty":           "No working-tree or staged changes to inject.",
+	"chat_show_usage":           "usage: /show <commit-sha>",
+	"chat_show_injected":        "Injected commit %s into conversation context (%d bytes).",
+	"chat_model_switched":       "Switched model to %s (remembered for future stai chat sessions).",
+	"chat_model_reset":          "Cleared remembered chat model; reverted to config default: %s.",
+	"chat_model_picker_title":   "Select model (↑/↓ move, Enter select, Esc cancel)",
+	"chat_model_fetch_failed":   "Failed to fetch model list: %v (switch manually with /model <name>)",
+	"chat_settings_title":       "Global settings ~/.config/stai/config.toml (↑/↓ move, Enter edit/toggle, Esc close)",
+	"chat_settings_saved":       "Saved %s.%s = %s and applied immediately.",
+	"chat_settings_edit_hint":   "Edit %s.%s (Enter save, Esc cancel):",
+	"chat_unknown_slash":        "Unknown command %q; type /help for available commands.",
+	"chat_help_text": `Available commands (with common aliases):
+  !git <args...>              Run a git command in this repo (dangerous ops prompt [y/N])
+  /run [n]  (/exec, /execute) Pre-fill the nth (or latest) suggested git command into input
+  /model [name | reset]       Pick or switch model and remember it for stai chat (reset = default)
+  /settings (/config)         Edit ~/.config/stai/config.toml settings live
+  /diff     (/changes)        Inject current working-tree/staged diff into conversation
+  /show <sha>                 Inject a commit's details into conversation
+  /refresh  (/reload)         Refresh the live repository snapshot
+  /clear    (/reset)          Clear conversation history (keep latest snapshot)
+  /help     (/?)              Show this help
+  /exit     (/quit, /q)       Exit chat (or Ctrl+D on empty input)
+Keys: Enter send · Alt+Enter / Ctrl+J newline · ↑/↓ history · Ctrl+C cancel reply`,
 }
 
 var messages = map[string]map[string]string{

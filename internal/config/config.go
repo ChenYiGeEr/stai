@@ -241,11 +241,18 @@ type PR struct {
 	TemplatePath string // optional explicit PR template path; empty = auto-discover standard repo templates
 }
 
+type Chat struct {
+	Model       string   // optional model override for stai chat; empty inherits [provider]
+	Temperature *float64 // nil inherits provider.temperature
+	MaxHistory  int      // max conversation turns retained in stai chat (default 20)
+}
+
 type Config struct {
 	Global     Global
 	Provider   Provider
 	Commit     Commit
 	Review     Review
+	Chat       Chat
 	PrePush    PrePush
 	PR         PR
 	Security   Security
@@ -290,6 +297,9 @@ func Default() Config {
 			Cache:             true,
 			ValidateLocations: true,
 			Bundle:            true,
+		},
+		Chat: Chat{
+			MaxHistory: 20,
 		},
 		PrePush: PrePush{
 			BaseRef: "origin/main",
@@ -415,8 +425,11 @@ func (cfg Config) validate() error {
 	if cfg.Commit.Retries < 0 || cfg.Commit.MaxDiffChars < 0 {
 		return errors.New("commit.retries and commit.max_diff_chars must not be negative")
 	}
-	if cfg.Provider.Temperature < 0 || (cfg.Review.Temperature != nil && *cfg.Review.Temperature < 0) {
+	if cfg.Provider.Temperature < 0 || (cfg.Review.Temperature != nil && *cfg.Review.Temperature < 0) || (cfg.Chat.Temperature != nil && *cfg.Chat.Temperature < 0) {
 		return errors.New("temperature must not be negative")
+	}
+	if cfg.Chat.MaxHistory < 1 {
+		return errors.New("chat.max_history must be at least 1")
 	}
 	if cfg.Review.Concurrency < 1 {
 		return errors.New("review.concurrency must be at least 1")

@@ -30,6 +30,7 @@ CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查�
 | stash 信息生成 | `stai stash-msg` | ✅ 可用（M3-C） |
 | 文件/提交解释 | `stai explain <file>`、`stai explain -commit <sha>` | ✅ 可用（M3-C） |
 | 代码考古 | `stai why <file>:<start>[,<end>]` | ✅ 可用 |
+| 仓库交互式对话 | `stai chat [-model <name>] [repo]`（TUI + `!git` 执行 + `/model` 记忆 + `/settings`） | ✅ 可用 |
 | commit 拆分建议 | `stai split` | ✅ 可用（M3-C） |
 | 分支 squash 信息 | `stai squash-msg [-base <ref>]` | ✅ 可用 |
 | changelog 生成 | `stai changelog [since]` | ✅ 可用（M3-C） |
@@ -44,7 +45,7 @@ CLI 文案、系统通知与 AI 产出物（commit message、PR 描述、审查�
 
 - macOS（SourceTree 集成依赖 macOS 的 `osascript`、`pbcopy` 与 SourceTree 的 `actions.plist`）；
 - SourceTree（核对版本为 4.2.21（macOS））；
-- Go 1.23+（仅从源码构建时需要）；
+- Go 1.24+（仅从源码构建时需要，无 CGO 纯 Go 单静态二进制）；
 - 一个 OpenAI 兼容的模型服务，默认为本机 Ollama（`http://localhost:11434/v1`），也可指向 LM Studio 或网关。
 
 ## 安装
@@ -253,6 +254,20 @@ stai why -limit 15 cmd/stai/mcp.go:40
 - 基于 `git log -L` 追踪目标文件行号范围的演化历史，总结最初引入原因、关键演进节点与当前实现背后的上下文；
 - 结果支持流式输出并复制到剪贴板。
 
+#### 仓库交互式 AI 对话（`stai chat`）
+
+```bash
+stai chat                   # 对当前 git 仓库进入交互对话
+stai chat /path/to/repo     # 指定本机 git 仓库路径（非 git 仓库将直接报错退出）
+stai chat -model gpt-4o     # 单次覆盖对话模型
+```
+
+- 基于 Charm Bubble Tea 内联 TUI（保留终端原生滚轮与划词复制），启动时自动加载仓库实时状态快照（当前分支、ahead/behind、`status`、最近 20 条提交、分支、stash 与 `reflog`）；
+- 状态栏实时展示仓库分支与当前模型，输入 `/model` 可交互拉取模型列表或 `/model <name>` 切换并持久记住（存 `~/.config/stai/chat-state.json`，不改动 `config.toml` 默认模型，下次进入 `stai chat` 自动沿用；`/model reset` 恢复默认）；
+- 输入 `/settings`（别名 `/config`）可在 TUI 中直接查看/修改 `~/.config/stai/config.toml` 常用配置（保留全部注释、原子写入 `0600` 权限、实时生效）；
+- 输入 `!git <args...>` 在目标仓库直接执行 git 命令（不经过 shell 防注入；高危命令如 `reset --hard`、`push -f`、`clean -fd`、`branch -D`、`rebase` 强制 `[y/N]` 二次确认；交互式子命令如 `commit`/`rebase -i`/`add -p` 自动移交 TTY；执行输出脱敏截断后回灌对话并刷新快照）；
+- 常用斜杠指令支持习惯别名：`/run`（`/exec`、`/execute`）回填模型建议命令、`/diff`（`/changes`）、`/show <sha>`、`/refresh`（`/reload`）、`/clear`（`/reset`）、`/help`（`/?`）、`/exit`（`/quit`、`/q`）。
+
 #### 分支 squash 信息生成（`stai squash-msg`）
 
 ```bash
@@ -350,6 +365,11 @@ cache = true                                     # 启用 .git/stai-review-cache
 [hook]
 timeout_seconds = 120
 
+[chat]
+# model = ""              # stai chat 专用默认模型（留空继承 provider.model；/model 切换记忆在 chat-state.json）
+# temperature = 0.2       # 留空继承 provider.temperature
+# max_history = 20        # 对话历史最大保留轮数
+
 [pre_push]
 base_ref = "origin/main"  # PR 描述、分支 review、pre-push hook 的比较基线
 strict = false            # true 时 git push 前审查分支 diff，发现 high 则阻断
@@ -413,6 +433,9 @@ path = "~/Library/Logs/stai.log"
 | `review.base_url` / `review.api_key` / `review.model` | 继承 `[provider]` | review 专用模型覆盖，留空继承全局；可让 review 用大模型、gen 用本地快模型 |
 | `review.temperature` | 继承 `provider.temperature` | 仅当 review 模型对 temperature 有限制时设置（如只接受 `1` 的推理模型） |
 | `hook.timeout_seconds` | `120` | 钩子的总超时（秒），对 `prepare-commit-msg`、`pre-commit`、`pre-push` 都生效 |
+| `chat.model` | 继承 `provider.model` | `stai chat` 的默认模型（优先级低于 `-model`、`STAI_MODEL` 与 `chat-state.json` 上次记忆） |
+| `chat.temperature` | 继承 `provider.temperature` | `stai chat` 独立采样温度 |
+| `chat.max_history` | `20` | `stai chat` 滑动保留的最大对话轮数 |
 | `pre_push.base_ref` | `"origin/main"` | PR 描述、分支 review、squash-msg、pre-push hook 的比较基线 |
 | `pre_push.strict` | `false` | `true` 时 `git push` 前自动审查分支 diff，发现 high 则阻断 push |
 | `pr.template_path` | `""` | 显式指定 PR 模板路径（相对仓库根，强制校验不越出仓库）；留空则自动探测常见 GitHub/GitLab 模板 |

@@ -4,7 +4,7 @@ Thank you for your interest in contributing to `stai`!
 
 ## Core Engineering Principles
 
-1. **Zero third-party Go dependencies**: `go.mod` stays standard-library only (`go 1.23+`). Avoid adding external modules.
+1. **Minimal pure-Go dependencies (zero CGO)**: Core packages (`internal/*`) remain standard-library only (`go 1.24+`); third-party dependencies are strictly limited to the Charm TUI stack (`bubbletea`, `bubbles`, `lipgloss`) for interactive terminal UIs so `stai` always compiles to a single CGO-free static binary.
 2. **Safety redlines (non-negotiable)**:
    - Git hooks (`prepare-commit-msg`, `pre-commit`, `pre-push`) must never block commits/pushes on AI or network errors, and must never modify working-tree files or invoke `apply-fixes`.
    - Write operations (`stai apply-fixes`, `stai mergetool`) require an interactive TTY and explicit per-item user key confirmation.

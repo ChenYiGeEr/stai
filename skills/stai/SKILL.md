@@ -159,6 +159,7 @@ fallback, and remove it immediately after the stai command finishes.
 ## Adjacent commands (mention only when relevant)
 
 - `stai mcp` — stdio JSON-RPC server exposing 4 strictly read-only tools: `review_diff`, `generate_commit_message`, `generate_pr_description`, and `explain_file` (each loads the target repo's `.stai.toml` and applies local secret redaction).
+- `stai chat [-model <name>] [repo]` — interactive Bubble Tea inline TUI grounded in a git repository (requires a TTY; supports `!git ...` with dangerous-command confirmation, `/model` persistent switching, `/settings`, `/run`, `/diff`, `/show`).
 - `stai why [-repo <r>] [-limit <n>] <file>:<start>[,<end>]` — code archaeology via `git log -L`, summarizing why the selected lines were introduced and evolved.
 - `stai squash-msg [-base <ref>] [repo]` — summarize a branch's commit log and combined diff into one clean Conventional Commits message for rebase squash / PR squash merge.
 - `stai explain -commit=<sha> -repo=<r>` — explain a single historical commit (or `-file=<f>` for a file).

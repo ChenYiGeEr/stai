@@ -5,6 +5,7 @@ All notable changes to `stai` are documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Interactive repository chat (`stai chat [-model <name>] [repo]`)**: Charm Bubble Tea inline TUI grounded in a live git repository snapshot, supporting `!git ...` shell-free execution (with `[y/N]` dangerous-command confirmation, `tea.ExecProcess` for interactive git subcommands, and redacted output feedback), `/model` interactive selection with persistent memory (`~/.config/stai/chat-state.json`), `/settings` (`/config`) comment-preserving live editor for `~/.config/stai/config.toml`, and ergonomic command aliases (`/run`/`/exec`/`/execute`, `/exit`/`/quit`/`/q`, `/diff`/`/changes`, `/refresh`/`/reload`, `/clear`/`/reset`).
 - **Local secret scanning & redaction (`internal/redact`)**: Automatically scrubs common credentials (AWS, GitHub, GitLab, OpenAI, Anthropic, Google, Slack, Stripe, JWT, PEM private keys, DB URLs, Bearer tokens, and high-entropy assignments) before sending text to LLMs, and emits deterministic `[HIGH]` review findings on added diff lines (`[security] redact_secrets`, `allow_patterns`, `STAI_REDACT_SECRETS`).
 - **Prompt-injection boundary isolation**: Wraps repository-supplied diffs, files, logs, and templates in `<untrusted_*>` tags (neutralizing breakout tags) with anti-injection rules in system prompts.
 - **Automatic PR template discovery (`internal/git/template.go`)**: `stai pr` automatically detects standard GitHub/GitLab PR templates (or `[pr] template_path`) with symlink-contained repo validation.
