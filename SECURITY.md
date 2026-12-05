@@ -11,7 +11,7 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 | stai → LLM API | 通过 HTTPS 调用外部模型 | 强制 TLS；不跳过证书校验；API key 不落日志；默认开启本地密钥扫描与脱敏（`[security] redact_secrets = true`），避免硬编码凭据外泄 |
 | 模型 → stai | LLM 返回的 location/file 路径可能越权 | 定位校验只接受在仓库根目录内、且出现在本次 diff 中的文件（见 review 定位校验） |
 | 配置文件 | 含有 API key | 写入时强制 `0600`；读时若权限过宽则告警，并建议 `chmod 600` |
-| 外部命令 | 参数注入或越权读取 | 只允许调用 `git` 等固定子命令并用 `--` 分隔，拒绝以 `-` 开头的 ref/文件路径；PR 模板与 `explain`/`why`/`explain_file` 均强制仓库内路径与符号链接校验 |
+| 外部命令 | 参数注入或越权读取 | 只允许调用 `git` 等固定子命令并用 `--` 分隔，拒绝以 `-` 开头的 ref/文件路径；`stai chat` 的 `!git` 不经 shell 解析（拒绝 `; \| && > < $()`），对破坏性操作（`reset --hard`、`push -f`、`clean -f`、`branch -D`、`checkout --/-f`、`switch --discard-changes/-f`、`restore`、`rebase`）以及全局覆盖参数（`-c`/`--config-env`/`-C`/`--git-dir`/`--work-tree`）强制 `[y/N]` 二次确认；PR 模板与 `explain`/`why`/`explain_file` 均强制仓库内路径与符号链接校验 |
 
 ## 已实现的加固 / Implemented hardening
 
@@ -25,10 +25,12 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 - 所有发往 LLM 的仓库内容（diff、文件、提交历史、PR 模板）均用 `<untrusted_*>` 定界符包裹（并转义闭合标签），配合系统提示词防 Prompt Injection 规则。
 - `stai mcp` 暴露的 4 个工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）全部严格只读；`explain_file` 额外校验普通文件（防 FIFO/设备阻塞）、2MiB 读取上限与 UTF-8 合法性，以及符号链接仓库包含性。
 - review 缓存与断点续审会话文件采用仓库独立密钥的 HMAC-SHA256 验签，防止本地篡改。
+- `stai chat` 的 `/model`、`/effort` 与指令频率记忆存储在 `~/.config/stai/chat-state.json`（强制 `0600` 原子写入），与 `config.toml` 解耦；`/settings` 仅更新本机全局 `~/.config/stai/config.toml`（保留注释与行尾注释、校验合法性后原子替换、保持 `0600` 权限），绝不修改团队共享的 `.stai.toml`。
+- `!git` 捕获输出设有 512 KiB 内存上限，回灌给模型前再按 4000 字节截断并执行本地密钥脱敏。
+- GitHub Actions CI 已集成 `govulncheck` 漏洞扫描与 `staticcheck` 静态检查。
 
 ## 未实现 / Not implemented
 
-- 未引入依赖漏洞扫描（govulncheck、Dependabot）。
 - 未提供本地 web viewer，因此没有相关 HTTP 安全边界（Host allowlist、CSP 等）。
 - 模型建议不得自动写入；只有用户明确选择后才写入。2026-11-12 文本冲突 mergetool 切片仅在 `a` / `o` / `t` / `e`（或编辑器保存）之后写 `$MERGED`。`apply-fixes` 已实现：只有用户在 `stai apply-fixes` 里对某一条按 `a` 之后才写入该条。`auto_apply` 仍默认关闭，2026-12-01 审查补丁切片不实现；若配置里出现该键，必须忽略。`split --apply` 仍留待后续切片，仍须用户明确选择。
 - Model suggestions are not written automatically; they are written only after an explicit user choice. The 2026-11-12 text-conflict mergetool slice writes `$MERGED` only after `a`, `o`, `t`, or `e` (or an editor save). `apply-fixes` is implemented: a patch is written only after the user presses `a` for that entry in `stai apply-fixes`. `auto_apply` stays off by default and is not implemented in the 2026-12-01 review-patches slice; if the key appears in config it is ignored. `split --apply` remains for a later slice and still requires an explicit user choice.

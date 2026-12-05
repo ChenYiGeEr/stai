@@ -35,6 +35,14 @@ type chatEntry struct {
 	Duration      time.Duration
 	Tokens        int64
 	SuggestedCmds []string
+
+	// Per-entry render cache keyed by terminal width and active i18n language.
+	// Completed chatEntry values are append-only (immutable once pushed to
+	// m.entries; streaming replies render separately via renderStreamingEntry),
+	// so appending new turns stays O(1) even in long conversations.
+	renderedCache string
+	renderedWidth int
+	renderedLang  string
 }
 
 // 3D ANSI Shadow ASCII/Unicode art for "STAI" (6 lines, 28 display columns).
@@ -288,8 +296,14 @@ func renderChatStaticFeed(
 		sections = append(sections, " "+strings.ReplaceAll(tipBox, "\n", "\n "))
 	}
 
-	for _, e := range entries {
-		sections = append(sections, renderChatEntry(e, width))
+	lang := i18n.Current()
+	for i := range entries {
+		if entries[i].renderedCache == "" || entries[i].renderedWidth != width || entries[i].renderedLang != lang {
+			entries[i].renderedCache = renderChatEntry(entries[i], width)
+			entries[i].renderedWidth = width
+			entries[i].renderedLang = lang
+		}
+		sections = append(sections, entries[i].renderedCache)
 	}
 	return strings.Join(sections, "\n\n")
 }

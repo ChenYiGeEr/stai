@@ -1,7 +1,7 @@
 // Package ai talks to an OpenAI-compatible chat completions endpoint
 // (Ollama, LM Studio, api gateways, ...) and builds commit messages, reviews,
-// PR descriptions, and merge conflict advice on top of it. The provider is
-// plain HTTP+JSON so stai ships with zero third-party dependencies.
+// PR descriptions, repo chat, and merge conflict advice on top of it. The
+// package uses plain stdlib HTTP+JSON with zero third-party dependencies.
 package ai
 
 import (

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -92,6 +94,12 @@ func TestDangerousAndInteractiveGitDetection(t *testing.T) {
 		{"switch", "--discard-changes", "main"},
 		{"restore", "main.go"},
 		{"rebase", "main"},
+		{"-c", "core.pager=sh", "log"},
+		{"-calias.pwn=!id", "pwn"},
+		{"--config-env=core.sshCommand=X", "fetch"},
+		{"-C", "/tmp/other", "status"},
+		{"--git-dir=/tmp/evil", "status"},
+		{"--work-tree=/tmp/evil", "status"},
 	} {
 		if dangerousGitReason(cmd) == "" {
 			t.Errorf("expected %v to be flagged dangerous", cmd)
@@ -99,6 +107,7 @@ func TestDangerousAndInteractiveGitDetection(t *testing.T) {
 	}
 	for _, safe := range [][]string{
 		{"status"},
+		{"--no-pager", "log", "-n", "10"},
 		{"log", "-n", "10"},
 		{"commit", "-m", "feat: hi"},
 		{"restore", "--staged", "main.go"},
@@ -574,5 +583,137 @@ func TestDispatchCLIDefaultChatRichHelpAndUnknown(t *testing.T) {
 	}
 	if !strings.Contains(stderrChat.String(), "TTY") || !strings.Contains(stderrChat.String(), "--help") {
 		t.Errorf("expected TTY + --help hint, got %q", stderrChat.String())
+	}
+}
+
+func TestChatSelectionMultiLineReverseAndANSIReset(t *testing.T) {
+	content := strings.Join([]string{
+		"alpha \x1b[32mgreen\x1b[0m tail   ",
+		"中文字段 beta   ",
+		"third line end",
+	}, "\n")
+
+	// Multi-line forward selection across ANSI reset and wide CJK glyphs
+	sel := textSelection{active: true, startRow: 0, startCol: 6, endRow: 2, endCol: 9}
+	got := extractSelectionText(content, sel)
+	want := "green tail\n中文字段 beta\nthird line"
+	if got != want {
+		t.Fatalf("forward multiline extract =\n%q\nwant:\n%q", got, want)
+	}
+
+	// Reverse direction (bottom-right to top-left) must yield identical text
+	rev := textSelection{active: true, startRow: 2, startCol: 9, endRow: 0, endCol: 6}
+	if gotRev := extractSelectionText(content, rev); gotRev != want {
+		t.Fatalf("reverse multiline extract = %q, want %q", gotRev, want)
+	}
+
+	// Embedded SGR reset (\x1b[0m) inside selected span must re-assert \x1b[7m
+	hl := applySelectionHighlight(content, sel)
+	if !strings.Contains(hl, "\x1b[0m\x1b[7m") {
+		t.Errorf("expected embedded reset to re-assert reverse highlight:\n%q", hl)
+	}
+	// Empty single-cell click returns empty text and unchanged content
+	empty := textSelection{active: true, startRow: 1, startCol: 2, endRow: 1, endCol: 2}
+	if !empty.isEmpty() || extractSelectionText(content, empty) != "" {
+		t.Errorf("single-cell selection should be empty")
+	}
+}
+
+func TestChatModelAsyncMessagesCancel400AndEntryCache(t *testing.T) {
+	cfg := config.Default()
+	repo := initRepo(t)
+	snap, err := git.CollectRepoSnapshot(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := newChatModel(cfg, snap, "gpt-5.4", "high")
+
+	// 1. Stale gitExecDoneMsg ignored; matching reqID records entry and history
+	m.reqID = 5
+	m.mode = modeRunningGit
+	next, _ := m.Update(gitExecDoneMsg{reqID: 99, cmdDisplay: "git status", output: "stale"})
+	m = next.(chatModel)
+	if m.mode != modeRunningGit || len(m.entries) != 0 {
+		t.Fatalf("stale gitExecDoneMsg should be ignored")
+	}
+	next, _ = m.Update(gitExecDoneMsg{
+		reqID: 5, cmdDisplay: "git status", output: "On branch main\n",
+		exitCode: 0, snap: snap, finishedAt: time.Now(), elapsed: 20 * time.Millisecond,
+	})
+	m = next.(chatModel)
+	if m.mode != modeInput || len(m.entries) != 1 || m.entries[0].Kind != entryGit {
+		t.Fatalf("gitExecDoneMsg state = mode:%v entries:%d", m.mode, len(m.entries))
+	}
+	// Per-entry render cache must be populated after refreshViewport
+	if m.entries[0].renderedCache == "" || m.entries[0].renderedWidth != m.width {
+		t.Errorf("expected entry render cache to be populated")
+	}
+
+	// 2. interactiveGitDoneMsg records interactive git entry
+	m.mode = modeRunningGit
+	next, _ = m.Update(interactiveGitDoneMsg{
+		cmdDisplay: "git commit", err: errors.New("aborted"), snap: snap,
+		finishedAt: time.Now(), elapsed: time.Second,
+	})
+	m = next.(chatModel)
+	if m.mode != modeInput || len(m.entries) != 2 || !m.entries[1].Interactive || m.entries[1].ExitCode != 1 {
+		t.Fatalf("interactiveGitDoneMsg unexpected entry: %+v", m.entries[1])
+	}
+
+	// 3. modelsLoadedMsg failure logs error and returns to modeInput; success opens picker
+	m.reqID = 7
+	m.mode = modeLoadingModels
+	next, _ = m.Update(modelsLoadedMsg{reqID: 7, err: errors.New("timeout")})
+	m = next.(chatModel)
+	if m.mode != modeInput || m.entries[len(m.entries)-1].Kind != entryError {
+		t.Fatalf("modelsLoadedMsg error unexpected state: mode=%v", m.mode)
+	}
+	m.reqID = 8
+	m.mode = modeLoadingModels
+	next, _ = m.Update(modelsLoadedMsg{reqID: 8, models: []string{"a", "gpt-5.4", "b"}})
+	m = next.(chatModel)
+	if m.mode != modeModelPicker || m.modelCursor != 1 {
+		t.Fatalf("modelsLoadedMsg success mode=%v cursor=%d", m.mode, m.modelCursor)
+	}
+	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	m = next.(chatModel)
+
+	// 4. streamDoneMsg canceled with partial output preserves partial assistant reply
+	m.reqID = 9
+	m.mode = modeStreaming
+	m.streamBuf = &strings.Builder{}
+	m.streamBuf.WriteString("partial answer")
+	next, _ = m.Update(streamDoneMsg{reqID: 9, err: context.Canceled, finishedAt: time.Now(), elapsed: time.Second})
+	m = next.(chatModel)
+	last := m.entries[len(m.entries)-1]
+	if last.Kind != entryAssistant || !last.Cancelled || last.Text != "partial answer" {
+		t.Fatalf("canceled partial entry = %+v", last)
+	}
+
+	// 5. streamDoneMsg HTTP 400 while activeEffort != off appends /effort off hint
+	m.reqID = 10
+	m.mode = modeStreaming
+	next, _ = m.Update(streamDoneMsg{reqID: 10, err: errors.New("provider returned 400 Bad Request")})
+	m = next.(chatModel)
+	errEntry := m.entries[len(m.entries)-1]
+	if errEntry.Kind != entryError || !strings.Contains(errEntry.Text, "/effort off") {
+		t.Fatalf("expected /effort off hint on 400 error, got %q", errEntry.Text)
+	}
+
+	// 6. Scroll keys PgUp/Ctrl+U, Ctrl+F, Alt+Up/Down, Ctrl+G keep exact full-screen height
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 90, Height: 24})
+	m = next.(chatModel)
+	for _, k := range []tea.KeyMsg{
+		{Type: tea.KeyCtrlU},
+		{Type: tea.KeyCtrlF},
+		{Type: tea.KeyUp, Alt: true},
+		{Type: tea.KeyDown, Alt: true},
+		{Type: tea.KeyCtrlG},
+	} {
+		next, _ = m.Update(k)
+		m = next.(chatModel)
+		if lines := strings.Count(m.View(), "\n") + 1; lines != 24 {
+			t.Errorf("after key %v View lines = %d, want 24", k, lines)
+		}
 	}
 }

@@ -136,7 +136,7 @@ func parseBangGitCommand(raw string) ([]string, error) {
 func gitSubcommand(gitArgs []string) (sub string, subArgs []string) {
 	for i := 0; i < len(gitArgs); i++ {
 		a := gitArgs[i]
-		if a == "-C" || a == "-c" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
+		if a == "-C" || a == "-c" || a == "--config-env" || a == "--git-dir" || a == "--work-tree" || a == "--namespace" {
 			i++
 			continue
 		}
@@ -148,10 +148,39 @@ func gitSubcommand(gitArgs []string) (sub string, subArgs []string) {
 	return "", nil
 }
 
+// dangerousGlobalFlagReason checks leading global git flags (before the
+// subcommand) that can override execution configuration or escape the bound
+// repository root.
+func dangerousGlobalFlagReason(gitArgs []string) string {
+	for i := 0; i < len(gitArgs); i++ {
+		a := gitArgs[i]
+		switch {
+		case a == "-c" || a == "--config-env" || strings.HasPrefix(a, "--config-env=") || (strings.HasPrefix(a, "-c") && len(a) > 2):
+			return i18n.T("chat_danger_config_override")
+		case a == "-C" || a == "--git-dir" || a == "--work-tree" ||
+			strings.HasPrefix(a, "--git-dir=") || strings.HasPrefix(a, "--work-tree=") ||
+			(strings.HasPrefix(a, "-C") && len(a) > 2):
+			return i18n.T("chat_danger_repo_override")
+		case a == "--namespace":
+			i++
+			continue
+		case strings.HasPrefix(a, "-"):
+			continue
+		default:
+			// Reached the subcommand.
+			return ""
+		}
+	}
+	return ""
+}
+
 // dangerousGitReason returns a short bilingual risk description when gitArgs
 // represents a destructive or history-rewriting operation that requires
 // explicit `[y/N]` user confirmation before execution; returns "" otherwise.
 func dangerousGitReason(gitArgs []string) string {
+	if r := dangerousGlobalFlagReason(gitArgs); r != "" {
+		return r
+	}
 	sub, rest := gitSubcommand(gitArgs)
 	switch sub {
 	case "reset":

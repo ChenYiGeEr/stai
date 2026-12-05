@@ -221,3 +221,51 @@ func TestWizardModelTextInputsActuallyFocusedForTyping(t *testing.T) {
 		t.Fatalf("typed model = %q, want my-model", got)
 	}
 }
+
+func TestWizardModelBackNavigationAndResize(t *testing.T) {
+	t.Setenv("STAI_BASE_URL", "")
+	t.Setenv("STAI_API_KEY", "")
+	t.Setenv("STAI_MODEL", "")
+
+	m := newWizardModel(false, nil)
+	// WindowSizeMsg updates widths safely
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 96, Height: 28})
+	m = next.(wizardModel)
+	if m.width != 96 {
+		t.Fatalf("width = %d, want 96", m.width)
+	}
+
+	// Walk forward to summary via model list
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // lang -> provider
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // url -> key
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // key -> loading
+	next, _ = m.Update(wizardModelsLoadedMsg{reqID: m.reqID, models: []string{"m1", "m2"}})
+	m = next.(wizardModel)
+	// Press 'm' -> manual, then Esc -> back to modelSelect
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}})
+	if m.step != wizStepModelManual {
+		t.Fatalf("expected wizStepModelManual, got %v", m.step)
+	}
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.step != wizStepModelSelect {
+		t.Fatalf("Esc from manual with loaded models -> %v, want wizStepModelSelect", m.step)
+	}
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // model -> actions
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEnter}) // actions -> summary
+
+	// Walk all the way back with Esc: summary -> actions -> modelSelect -> provider -> lang
+	for _, want := range []wizardStep{wizStepActions, wizStepModelSelect, wizStepProvider, wizStepLang} {
+		m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+		if m.step != want {
+			t.Fatalf("Esc back step = %v, want %v", m.step, want)
+		}
+		if m.View() == "" {
+			t.Errorf("empty View on step %v", m.step)
+		}
+	}
+	// Esc on step 1 cancels cleanly
+	m, _ = sendWizardKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if !m.cancelled {
+		t.Error("expected Esc on step 1 to cancel wizard")
+	}
+}

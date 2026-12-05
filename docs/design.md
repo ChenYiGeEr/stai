@@ -2,6 +2,20 @@
 
 本文记录 stai 的定位、接入方式与关键决策。使用方法见仓库根目录的 [README.md](../README.md)。已批准切片放在本文顶部；下文原有设计说明保持不变，只更新交付顺序里已被本切片取代的那一行。
 
+## 绑定切片 2026-12-05-B：交互式仓库对话 TUI（`stai chat`）与 Bubble Tea 升级
+
+- 产品：stai（默认命令 `stai` / `stai chat` 全屏 TUI、Charm Bubble Tea 引导向导、`--help` 富文本升级）
+- 日期：2026-12-05（亚洲/上海）
+- 状态：已完成交付。
+
+### 关键架构决策
+
+- **依赖边界**：在 `cmd/stai` 层引入纯 Go、零 CGO 的 Charm TUI 生态（`bubbletea`、`bubbles`、`lipgloss`），保持单静态二进制跨 macOS / Linux / Windows；所有 `internal/*` 核心业务包继续保持**零第三方依赖**。
+- **全屏对话与交互（`cmd/stai/chat_*.go`）**：无参 `stai` 默认进入全屏 `AltScreen` 仓库对话（带 3D 渐变 Banner、通栏三色上下分割线、消息头时间戳/耗时/token 元数据与轻量纯 Go Markdown 渲染）；常驻鼠标滚轮并内置支持中文双宽字符与 ANSI 色彩的视口左键拖选自动复制（配 `/copy` 剪贴板指令）；输入 `/` 弹出按跨会话使用频率排序的指令面板，输入 `/run ` 弹出带编号的建议命令选择器。
+- **模型、思考强度与配置热改**：`/model [name] [effort]` 支持两步联动与 `/effort` 独立调节（透传 OpenAI `reasoning_effort`，`off` 省略字段），持久化在 `~/.config/stai/chat-state.json`（`0600`）；`/settings` 保留注释与行尾注释并校验后原子写回 `~/.config/stai/config.toml`（`0600`），全部 18 项附双语用途说明。
+- **安全 `!git` 执行**：直接解析 argv 不经 `sh -c`，阻断 shell 串联/重定向符；对高危 git 子命令以及 `-c`/`--config-env`/`-C`/`--git-dir`/`--work-tree` 全局覆盖强制 `[y/N]` 二次确认；交互子命令通过 `tea.ExecProcess` 移交 TTY；512 KiB 捕获上限 + 脱敏截断回灌。
+- **引导向导与 `--help`**：`stai install` / `stai config` 在 TTY 下升级为 Bubble Tea 分步向导（非 TTY 回退行式向导）；`stai --help` 升级为带 3D Banner、快速开始与分组对齐的富文本输出（写向 `stdout`）。
+
 ## 绑定切片 2026-12-05：安全脱敏、历史分析与只读 MCP 工具集
 
 - 产品：stai（本地密钥脱敏、PR 模板自动填充、历史提交分析、代码考古、`squash-msg` 与 4 个只读 MCP 工具）
