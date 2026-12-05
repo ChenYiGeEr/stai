@@ -21,6 +21,7 @@ All notable changes to `stai` are documented in this file.
 - **Open-source governance**: Added MIT `LICENSE`, `CONTRIBUTING.md`, and `CHANGELOG.md`.
 
 ### Changed
+- Upgraded `stai install` and `stai config` interactive setup wizard to Charm Bubble Tea + Bubbles + Lip Gloss (arrow-key language/model pickers, masked password input, async `/models` loading spinner with manual fallback, checkbox multi-select for SourceTree actions, `Esc` back navigation, and Lip Gloss summary card).
 - Structured JSON review parsing with trailing patch rescue, multi-group file manifest context, location-based finding deduplication, and multi-language checklists (Go, JS/TS, Python, Rust, JVM).
 - Unified `signalContext` (`SIGINT`/`SIGTERM`) cancellation across CLI commands and dedicated HTTP transport separating header timeout from SSE stream reads.
 - Shared `readRepoTextFile` helper enforcing regular-file, symlink-containment, 2 MiB size-cap, and UTF-8 checks across both CLI `explain` and MCP `explain_file`.

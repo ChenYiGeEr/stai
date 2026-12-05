@@ -305,6 +305,9 @@ func maskKey(key string) string {
 // returned action slice is nil.
 // It must only be called when stdin is a terminal.
 func runInstallWizard(skipActions bool) (config.Config, []staiAction, error) {
+	if wizardUseTUIFn() {
+		return runInstallWizardTUI(skipActions)
+	}
 	wizardHeader()
 	fmt.Println(color.Green(i18n.T("wizard_welcome")))
 
