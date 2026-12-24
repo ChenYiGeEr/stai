@@ -222,14 +222,8 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 		}
 	}
 	if len(bytes.TrimSpace(diff)) == 0 {
-		if fromGit {
-			emptyOK, err := mcpReviewDiffEmptyOK(repoDir, args.BaseRef, reviewBranch, effectiveCfg.Global.IgnorePatterns)
-			if err != nil {
-				return toolErrResp(req, err.Error())
-			}
-			if emptyOK {
-				return toolJSONResp(req, buildReviewJSONOutput(nil, nil))
-			}
+		if fromGit && mcpReviewDiffEmptyOK(repoDir, args.BaseRef, reviewBranch, effectiveCfg.Global.IgnorePatterns) {
+			return toolJSONResp(req, buildReviewJSONOutput(nil, nil))
 		}
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
@@ -242,7 +236,7 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 // successful empty review. It matches CLI review / review-branch: ignore-only
 // changes succeed with no findings, and a branch with no commits ahead of
 // base_ref also succeeds. A truly empty staging area stays an error.
-func mcpReviewDiffEmptyOK(repoDir, baseRef string, reviewBranch bool, exclude []string) (bool, error) {
+func mcpReviewDiffEmptyOK(repoDir, baseRef string, reviewBranch bool, exclude []string) bool {
 	if len(exclude) > 0 {
 		var raw []byte
 		var err error
@@ -251,14 +245,13 @@ func mcpReviewDiffEmptyOK(repoDir, baseRef string, reviewBranch bool, exclude []
 		} else {
 			raw, err = git.StagedDiffDir(repoDir)
 		}
-		if err != nil {
-			return false, err
-		}
-		if len(bytes.TrimSpace(raw)) > 0 {
-			return true, nil
+		// Match CLI review: a failed unfiltered recheck is ignored, then the
+		// empty-diff decision continues (branch success, staged error).
+		if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			return true
 		}
 	}
-	return reviewBranch, nil
+	return reviewBranch
 }
 
 func callGenerateCommitMessage(cfg config.Config, ctx context.Context, req mcpRequest, rawArgs json.RawMessage) mcpResponse {
