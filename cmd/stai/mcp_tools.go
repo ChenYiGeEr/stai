@@ -201,12 +201,16 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 	effectiveCfg := mcpLoadConfig(cfg, repoDir)
 
 	diff := []byte(args.Diff)
+	fromGit := false
+	reviewBranch := false
 	if len(bytes.TrimSpace(diff)) == 0 {
+		fromGit = true
 		var err error
 		if args.BaseRef != "" {
 			if strings.HasPrefix(strings.TrimSpace(args.BaseRef), "-") {
 				return toolErrResp(req, "invalid base_ref: must not start with '-'")
 			}
+			reviewBranch = true
 			diff, err = git.BranchDiffDirExclude(repoDir, args.BaseRef, effectiveCfg.Global.IgnorePatterns)
 		} else if args.RepoDir != "" {
 			diff, err = git.StagedDiffDirExclude(repoDir, effectiveCfg.Global.IgnorePatterns)
@@ -218,11 +222,43 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 		}
 	}
 	if len(bytes.TrimSpace(diff)) == 0 {
+		if fromGit {
+			emptyOK, err := mcpReviewDiffEmptyOK(repoDir, args.BaseRef, reviewBranch, effectiveCfg.Global.IgnorePatterns)
+			if err != nil {
+				return toolErrResp(req, err.Error())
+			}
+			if emptyOK {
+				return toolJSONResp(req, buildReviewJSONOutput(nil, nil))
+			}
+		}
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
 
 	findings, err := generateReview(ctx, effectiveCfg, repoDir, diff, args.NoCache, args.NoValidateLocations, "")
 	return toolJSONResp(req, buildReviewJSONOutput(findings, err))
+}
+
+// mcpReviewDiffEmptyOK reports whether an empty filtered git diff should be a
+// successful empty review. It matches CLI review / review-branch: ignore-only
+// changes succeed with no findings, and a branch with no commits ahead of
+// base_ref also succeeds. A truly empty staging area stays an error.
+func mcpReviewDiffEmptyOK(repoDir, baseRef string, reviewBranch bool, exclude []string) (bool, error) {
+	if len(exclude) > 0 {
+		var raw []byte
+		var err error
+		if reviewBranch {
+			raw, err = git.BranchDiffDir(repoDir, baseRef)
+		} else {
+			raw, err = git.StagedDiffDir(repoDir)
+		}
+		if err != nil {
+			return false, err
+		}
+		if len(bytes.TrimSpace(raw)) > 0 {
+			return true, nil
+		}
+	}
+	return reviewBranch, nil
 }
 
 func callGenerateCommitMessage(cfg config.Config, ctx context.Context, req mcpRequest, rawArgs json.RawMessage) mcpResponse {

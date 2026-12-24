@@ -236,3 +236,92 @@ func TestMCPReadOnlyTools(t *testing.T) {
 		}
 	})
 }
+
+func TestMCPReviewDiffEmptyFilteredDiff(t *testing.T) {
+	isolateHome(t)
+	t.Setenv("STAI_BASE_URL", "http://127.0.0.1:1") // must not be called
+	t.Setenv("STAI_API_KEY", "test")
+	t.Setenv("STAI_MODEL", "fixture-model")
+
+	assertEmptyReview := func(t *testing.T, resp mcpToolCallResp) {
+		t.Helper()
+		if resp.Result.IsError {
+			t.Fatalf("unexpected tool error: %+v", resp.Result)
+		}
+		if len(resp.Result.Content) != 1 {
+			t.Fatalf("content = %+v", resp.Result.Content)
+		}
+		var parsed reviewJSONOutput
+		if err := json.Unmarshal([]byte(resp.Result.Content[0].Text), &parsed); err != nil {
+			t.Fatalf("unmarshal review json: %v\n%s", err, resp.Result.Content[0].Text)
+		}
+		if !parsed.Complete || parsed.Error != "" || len(parsed.Findings) != 0 {
+			t.Fatalf("empty review json = %+v", parsed)
+		}
+	}
+
+	t.Run("staged_ignore_only", func(t *testing.T) {
+		repo := initRepo(t)
+		writeRepoFile(t, repo, "main.go", "package main\n")
+		gitRunDir(t, repo, "add", "main.go")
+		gitRunDir(t, repo, "commit", "-m", "init")
+		writeRepoFile(t, repo, "go.sum", "example.com/mod v1.0.0 h1:abc\n")
+		gitRunDir(t, repo, "add", "go.sum")
+
+		resp := runMCPToolCall(t, repo, "review_diff", map[string]any{
+			"repo_dir": repo,
+			"no_cache": true,
+		})
+		assertEmptyReview(t, resp)
+	})
+
+	t.Run("branch_ignore_only", func(t *testing.T) {
+		repo := initRepo(t)
+		writeRepoFile(t, repo, "main.go", "package main\n")
+		gitRunDir(t, repo, "add", "main.go")
+		gitRunDir(t, repo, "commit", "-m", "init")
+		gitRunDir(t, repo, "checkout", "-b", "feat")
+		writeRepoFile(t, repo, "go.sum", "example.com/mod v1.0.0 h1:abc\n")
+		gitRunDir(t, repo, "add", "go.sum")
+		gitRunDir(t, repo, "commit", "-m", "lock")
+
+		resp := runMCPToolCall(t, repo, "review_diff", map[string]any{
+			"repo_dir": repo,
+			"base_ref": "main",
+			"no_cache": true,
+		})
+		assertEmptyReview(t, resp)
+	})
+
+	t.Run("branch_no_commits_ahead", func(t *testing.T) {
+		repo := initRepo(t)
+		writeRepoFile(t, repo, "a.txt", "a\n")
+		gitRunDir(t, repo, "add", "a.txt")
+		gitRunDir(t, repo, "commit", "-m", "init")
+
+		resp := runMCPToolCall(t, repo, "review_diff", map[string]any{
+			"repo_dir": repo,
+			"base_ref": "main",
+			"no_cache": true,
+		})
+		assertEmptyReview(t, resp)
+	})
+
+	t.Run("staged_truly_empty", func(t *testing.T) {
+		repo := initRepo(t)
+		writeRepoFile(t, repo, "a.txt", "a\n")
+		gitRunDir(t, repo, "add", "a.txt")
+		gitRunDir(t, repo, "commit", "-m", "init")
+
+		resp := runMCPToolCall(t, repo, "review_diff", map[string]any{
+			"repo_dir": repo,
+			"no_cache": true,
+		})
+		if !resp.Result.IsError {
+			t.Fatalf("expected tool error for empty staging area, got %+v", resp.Result)
+		}
+		if len(resp.Result.Content) != 1 || !strings.Contains(resp.Result.Content[0].Text, "no diff to review") {
+			t.Fatalf("empty staging error = %+v", resp.Result)
+		}
+	})
+}
