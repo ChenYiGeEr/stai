@@ -203,12 +203,16 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 	customDiff := len(bytes.TrimSpace([]byte(args.Diff))) > 0
 	diff := []byte(args.Diff)
 	snapshotKind, snapshotRev := "", ""
+	fromGit := false
+	reviewBranch := false
 	if !customDiff {
+		fromGit = true
 		var err error
 		if args.BaseRef != "" {
 			if strings.HasPrefix(strings.TrimSpace(args.BaseRef), "-") {
 				return toolErrResp(req, "invalid base_ref: must not start with '-'")
 			}
+			reviewBranch = true
 			diff, err = git.BranchDiffDirExclude(repoDir, args.BaseRef, effectiveCfg.Global.IgnorePatterns)
 			snapshotKind = "head"
 		} else if args.RepoDir != "" {
@@ -223,12 +227,37 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 		}
 	}
 	if len(bytes.TrimSpace(diff)) == 0 {
+		if fromGit && mcpReviewDiffEmptyOK(repoDir, args.BaseRef, reviewBranch, effectiveCfg.Global.IgnorePatterns) {
+			return toolJSONResp(req, buildReviewJSONOutput(nil, nil))
+		}
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
 
 	agent := !customDiff && effectiveCfg.Review.Agent && snapshotKind != ""
 	findings, _, err := generateReviewDetailed(ctx, effectiveCfg, repoDir, diff, args.NoCache, args.NoValidateLocations, "", agent, snapshotKind, snapshotRev, nil)
 	return toolJSONResp(req, buildReviewJSONOutput(findings, err))
+}
+
+// mcpReviewDiffEmptyOK reports whether an empty filtered git diff should be a
+// successful empty review. It matches CLI review / review-branch: ignore-only
+// changes succeed with no findings, and a branch with no commits ahead of
+// base_ref also succeeds. A truly empty staging area stays an error.
+func mcpReviewDiffEmptyOK(repoDir, baseRef string, reviewBranch bool, exclude []string) bool {
+	if len(exclude) > 0 {
+		var raw []byte
+		var err error
+		if reviewBranch {
+			raw, err = git.BranchDiffDir(repoDir, baseRef)
+		} else {
+			raw, err = git.StagedDiffDir(repoDir)
+		}
+		// Match CLI review: a failed unfiltered recheck is ignored, then the
+		// empty-diff decision continues (branch success, staged error).
+		if err == nil && len(bytes.TrimSpace(raw)) > 0 {
+			return true
+		}
+	}
+	return reviewBranch
 }
 
 func callGenerateCommitMessage(cfg config.Config, ctx context.Context, req mcpRequest, rawArgs json.RawMessage) mcpResponse {
