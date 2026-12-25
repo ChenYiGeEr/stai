@@ -125,7 +125,8 @@ func runReviewCommand(command string, args []string, isBranch bool) {
 		}
 	}
 	started := time.Now()
-	findings, usage, err := generateReviewDetailed(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag, onProgress)
+	snapshotKind, snapshotRev := reviewSnapshotForCommand(isBranch, rev)
+	findings, usage, err := generateReviewDetailed(ctx, cfg, repoDir, diff, *noCacheFlag, *noValidateFlag, *resumeFlag, cfg.Review.Agent, snapshotKind, snapshotRev, onProgress)
 	if showedProgress {
 		fmt.Fprint(os.Stderr, "\r\033[K")
 	}
@@ -187,11 +188,26 @@ func reviewProvider(cfg config.Config) (baseURL, apiKey, model string, temperatu
 // generateReview asks the configured model to review diff. Both the review
 // command and the pre-commit hook use it so provider wiring lives in one place.
 func generateReview(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string) ([]ai.Finding, error) {
-	findings, _, err := generateReviewDetailed(ctx, cfg, repoDir, diff, noCache, noValidateLocations, resumeID, nil)
+	// Hooks stay on the single-shot path even when review.agent is true.
+	findings, _, err := generateReviewDetailed(ctx, cfg, repoDir, diff, noCache, noValidateLocations, resumeID, false, "", "", nil)
 	return findings, err
 }
 
-func generateReviewDetailed(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string, onProgress func(completed, total int)) ([]ai.Finding, ai.TokenUsage, error) {
+func reviewSnapshotForCommand(isBranch bool, rev string) (kind, snapshotRev string) {
+	if isBranch {
+		return "head", ""
+	}
+	if rev != "" {
+		resolved, err := git.ResolveReviewTreeRev(rev)
+		if err != nil {
+			return "rev", rev
+		}
+		return "rev", resolved
+	}
+	return "index", ""
+}
+
+func generateReviewDetailed(ctx context.Context, cfg config.Config, repoDir string, diff []byte, noCache, noValidateLocations bool, resumeID string, agent bool, snapshotKind, snapshotRev string, onProgress func(completed, total int)) ([]ai.Finding, ai.TokenUsage, error) {
 	client := newReviewAIClient(cfg)
 
 	repoRoot := ""
@@ -241,6 +257,10 @@ func generateReviewDetailed(ctx context.Context, cfg config.Config, repoDir stri
 		RepoRoot:          repoRoot,
 		Logf:              logf,
 		OnProgress:        onProgress,
+		Agent:             agent && snapshotKind != "" && repoRoot != "",
+		MaxToolRounds:     cfg.Review.MaxToolRounds,
+		SnapshotKind:      snapshotKind,
+		SnapshotRev:       snapshotRev,
 	})
 	return findings, client.Usage(), err
 }

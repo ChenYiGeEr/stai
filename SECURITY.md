@@ -21,9 +21,11 @@ stai is a local git-workflow companion. It follows least-privilege, fail-safe de
 - API key 支持 `STAI_API_KEY` 环境变量，避免写入文件；若写入文件则文件权限为 `0600`。
 - 诊断日志不会记录 API key 或完整 Authorization header。
 - review 定位校验会拒绝指向仓库外或不在本次 diff 中的文件路径。
+- 交互式 review agent 的四个工具（`file_read`、`file_read_diff`、`file_find`、`code_search`）全部只读，限制在选定 git 快照与仓库根内，拒绝越界路径、符号链接、非普通文件与非 UTF-8 内容；单文件上限 2 MiB，工具结果回灌前脱敏并封顶 32 KiB。钩子审查不启用这些工具。
+- Interactive review-agent tools (`file_read`, `file_read_diff`, `file_find`, `code_search`) are read-only, confined to the selected git snapshot and repository root, and reject escaping paths, symlinks, non-regular files, and non-UTF-8 content. Files larger than 2 MiB fail. Tool results are redacted and capped at 32 KiB before reinjection. Hook reviews do not enable these tools.
 - 发往 LLM 前默认执行本地密钥扫描与脱敏（AWS/GitHub/GitLab/OpenAI/Slack/Stripe/私钥/数据库凭证等），并在 review diff 新增行命中时直接产出确定性 `[HIGH]` 告警（`internal/redact`）。
 - 所有发往 LLM 的仓库内容（diff、文件、提交历史、PR 模板）均用 `<untrusted_*>` 定界符包裹（并转义闭合标签），配合系统提示词防 Prompt Injection 规则。
-- `stai mcp` 暴露的 4 个工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）全部严格只读；`explain_file` 额外校验普通文件（防 FIFO/设备阻塞）、2MiB 读取上限与 UTF-8 合法性，以及符号链接仓库包含性。
+- `stai mcp` 暴露的 4 个工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）全部严格只读；`explain_file` 额外校验普通文件（防 FIFO/设备阻塞）、2MiB 读取上限与 UTF-8 合法性，以及符号链接仓库包含性。`review_diff` 在自取 staged / `base_ref` diff 时可走只读 review 工具循环；调用方传入自定义 `diff` 时不检索仓库。
 - review 缓存与断点续审会话文件采用仓库独立密钥的 HMAC-SHA256 验签，防止本地篡改。
 - `stai chat` 的 `/model`、`/effort` 与指令频率记忆存储在 `~/.config/stai/chat-state.json`（强制 `0600` 原子写入），与 `config.toml` 解耦；`/settings` 仅更新本机全局 `~/.config/stai/config.toml`（保留注释与行尾注释、校验合法性后原子替换、保持 `0600` 权限），绝不修改团队共享的 `.stai.toml`。
 - `!git` 捕获输出设有 512 KiB 内存上限，回灌给模型前再按 4000 字节截断并执行本地密钥脱敏。

@@ -207,6 +207,10 @@ func set(cfg *Config, section, key, raw string) error {
 		err = setBool(raw, &cfg.Review.ValidateLocations)
 	case "review.bundle":
 		err = setBool(raw, &cfg.Review.Bundle)
+	case "review.agent":
+		err = setBool(raw, &cfg.Review.Agent)
+	case "review.max_tool_rounds":
+		err = setInt(raw, &cfg.Review.MaxToolRounds)
 	case "review.rules":
 		err = setStrings(raw, &cfg.Review.Rules)
 	case "review.base_url":

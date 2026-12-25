@@ -49,6 +49,9 @@ strict = true
 	if !cfg.Review.Strict {
 		t.Errorf("review.strict not parsed")
 	}
+	if !cfg.Review.Agent || cfg.Review.MaxToolRounds != 16 {
+		t.Errorf("review agent defaults wrong: agent=%v max_tool_rounds=%d", cfg.Review.Agent, cfg.Review.MaxToolRounds)
+	}
 }
 
 func TestLoadFileRejectsUnknownKeys(t *testing.T) {
@@ -200,6 +203,8 @@ report_path = "/tmp/stai-review.md"
 group_max_lines = 42
 concurrency = 2
 suggest_fixes = false
+agent = false
+max_tool_rounds = 8
 rules = ["错误必须 logf", "禁止全局可变状态"]
 base_url = "http://example.test/v1"
 model = "review-model"
@@ -221,11 +226,12 @@ review_shortcut_display = "⌥R"
 	}
 	if !cfg.Review.Strict || cfg.Review.NotifyMaxFindings != 3 || cfg.Review.ReportPath != "/tmp/stai-review.md" ||
 		cfg.Review.GroupMaxLines != 42 || cfg.Review.Concurrency != 2 || cfg.Review.SuggestFixes != false ||
+		cfg.Review.Agent != false || cfg.Review.MaxToolRounds != 8 ||
 		len(cfg.Review.Rules) != 2 || cfg.Review.Rules[0] != "错误必须 logf" ||
 		cfg.Review.BaseURL != "http://example.test/v1" || cfg.Review.APIKey != "" || cfg.Review.Model != "review-model" {
 		t.Errorf("review not parsed: %+v", cfg.Review)
 	}
-	if d := Default(); d.Review.Concurrency != 4 || !d.Review.SuggestFixes {
+	if d := Default(); d.Review.Concurrency != 4 || !d.Review.SuggestFixes || !d.Review.Agent || d.Review.MaxToolRounds != 16 {
 		t.Errorf("review defaults wrong: %+v", d.Review)
 	}
 	if cfg.Review.Temperature == nil || *cfg.Review.Temperature != 1.5 {

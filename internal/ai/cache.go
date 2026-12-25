@@ -285,7 +285,21 @@ func patchProtocol(suggestFixes bool) int {
 	return 0
 }
 
+func toolProtocol(agent bool) int {
+	if agent {
+		return reviewToolProtocol
+	}
+	return 0
+}
+
 func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64, rules []string, suggestFixes, strict bool, lang string, deterministic, seed bool, groupMaxLines, maxChars int, validateLocations bool, ruleSets []config.ReviewRule, bundle bool) string {
+	return MakeReviewCacheKeyAgent(diff, model, baseURL, temperature, rules, suggestFixes, strict, lang, deterministic, seed, groupMaxLines, maxChars, validateLocations, ruleSets, bundle, false, 0, "", "")
+}
+
+// MakeReviewCacheKeyAgent includes the review-agent flag, tool-round budget,
+// snapshot identity, and tool protocol so an agent-on result is never reused
+// for a single-shot review of the same diff (and the reverse).
+func MakeReviewCacheKeyAgent(diff []byte, model, baseURL string, temperature float64, rules []string, suggestFixes, strict bool, lang string, deterministic, seed bool, groupMaxLines, maxChars int, validateLocations bool, ruleSets []config.ReviewRule, bundle bool, agent bool, maxToolRounds int, snapshotKind, snapshotRev string) string {
 	input := struct {
 		DiffSHA256        string              `json:"diff_sha256"`
 		Model             string              `json:"model"`
@@ -305,7 +319,12 @@ func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64,
 		// PatchProtocol is set only when suggest_fixes is on, so a cache entry
 		// from before unified-diff suggestions is not reused as this run.
 		// suggest_fixes=false omits the field and keeps the previous key.
-		PatchProtocol int `json:"patch_protocol,omitempty"`
+		PatchProtocol int    `json:"patch_protocol,omitempty"`
+		Agent         bool   `json:"agent,omitempty"`
+		MaxToolRounds int    `json:"max_tool_rounds,omitempty"`
+		SnapshotKind  string `json:"snapshot_kind,omitempty"`
+		SnapshotRev   string `json:"snapshot_rev,omitempty"`
+		ToolProtocol  int    `json:"tool_protocol,omitempty"`
 	}{
 		DiffSHA256:        fmt.Sprintf("%x", sha256.Sum256(diff)),
 		Model:             model,
@@ -323,6 +342,11 @@ func MakeReviewCacheKey(diff []byte, model, baseURL string, temperature float64,
 		RuleSets:          ruleSets,
 		Bundle:            bundle,
 		PatchProtocol:     patchProtocol(suggestFixes),
+		Agent:             agent,
+		MaxToolRounds:     maxToolRounds,
+		SnapshotKind:      snapshotKind,
+		SnapshotRev:       snapshotRev,
+		ToolProtocol:      toolProtocol(agent),
 	}
 	b, err := json.Marshal(input)
 	if err != nil {

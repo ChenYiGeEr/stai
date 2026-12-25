@@ -2,6 +2,101 @@
 
 本文记录 stai 的定位、接入方式与关键决策。使用方法见仓库根目录的 [README.md](../README.md)。已批准切片放在本文顶部；下文原有设计说明保持不变，只更新交付顺序里已被本切片取代的那一行。
 
+## 绑定切片 2026-12-22：review agent 工具调用（第一阶段）
+
+- 产品：stai（`stai review` / `stai review-branch` / `stai review -rev` 与 MCP `review_diff` 的多轮只读工具审查）
+- 日期：2026-12-22（亚洲/上海）
+- 状态：已于 2026-12-22 由所有者确认切片，实现完成。
+- 替代：无。本切片不替代、不修改既有 SourceTree、mergetool、审查补丁、chat TUI 切片。中途加范围必须再出一份注明日期的新切片。
+- 背景：stai 的 review 自 2026-10-09 起借鉴 alibaba/open-code-review 的分组、智能分块、精确优先于召回与压缩语言清单；当时对照版本约为 v1.12.13。当前上游为 v1.14.17。本切片只吸收其中适合 stai 的 review agent 能力，不把 `ocr` CLI 变成运行依赖，也不在本阶段同步亲和分组、plan、结果过滤、重定位、`--analysis`、SARIF 或 `ocr scan`。
+
+在支持 OpenAI 兼容 `tools` / `tool_calls` 的模型上，交互式审查与符合条件的 MCP 审查默认进入多轮只读工具循环，使模型在给出非局部结论前可以读取选定快照中的文件、查看本次 diff 片段、按路径查找并检索代码。最终 findings 仍走 stai 现有 JSON / 文本契约。钩子严格模式保持单轮审查。provider 明确拒绝 tools 时回退到现在的单轮 diff 审查。AI 故障不阻断提交或推送。工具全部只读，不写工作区、暂存区或补丁清单。
+
+### 成功标准
+
+配置了支持 tool calling 的模型（例如当前可用的 Kimi OpenAI 兼容接口）时，`stai review` 能在审查过程中调用只读工具，并继续输出既有严重度报告。`review.agent = false`、provider 不支持 tools、MCP 调用方自带 `diff` 文本、或严格模式钩子运行时，行为回到本切片之前的单轮审查。现有命令、退出码、finding 字段、MCP 只读、`apply-fixes` 与 SourceTree 动作参数保持不变。
+
+### 范围内
+
+- **引擎边界**：在 stai 现有 Go review 引擎内实现 agent 循环与工具执行。`internal/*` 继续只使用标准库。不调用、不捆绑、不要求安装 `ocr`。
+- **默认开启与关闭**：新增 `[review] agent`，默认 `true`。`agent = false` 时走现在的单轮审查。新增 `[review] max_tool_rounds`，默认 `16`。
+- **启用入口**：`stai review`、`stai review-branch`、`stai review -rev` 默认走 agent。MCP `review_diff` 仅在未传入自定义 `diff`、且由工具自己从目标仓库取出 staged diff 或 `base_ref` 分支 diff 时走 agent。
+- **回退**：第一次带 `tools` 的请求若被 provider 明确拒绝 tools / `tool_calls`，整次 review 回退到现在的单轮审查，并写一条日志。不做单独的能力探测请求。其他 provider 错误仍按现有失败路径处理。
+- **钩子**：`pre-commit` / `pre-push` 严格模式继续使用现在的单轮审查。钩子总超时仍为 `hook.timeout_seconds`。AI 或解析失败不阻断提交或推送。钩子不调用工具写文件，也不调用 `apply-fixes`。
+- **工具集**：只实现四个只读工具：`file_read`、`file_read_diff`、`file_find`、`code_search`。不引入写文件、任意命令执行、OCR 的 `code_comment` / `task_done` 提交协议，也不新增 MCP 工具。
+- **快照**：
+  - 暂存审查读取 **index**，不读取可能含未暂存改动的工作区；index 中不存在的路径视为读取失败。
+  - `stai review-branch` 与 MCP `base_ref` 分支审查读取 **HEAD**。
+  - `stai review -rev`：单提交读取该提交的树，区间读取区间终点的树。读不到对应对象时该次工具调用失败，不改去读工作区。
+- **MCP 自定义 diff**：调用方传入 `diff` 文本时，即使同时提供 `repo_dir`，也回退单轮审查。
+- **可读范围**：在已选定快照上，工具可访问该快照中的任意仓库内文件，不限于本次 diff 或当前审查组。越权路径一律拒绝。
+- **`file_read`**：读取选定快照中的整个 UTF-8 普通文件，允许可选 `start_line` / `end_line`。超过 2 MiB 直接失败，不做静默截断。
+- **`file_read_diff`**：只返回当前这次审查 diff 里该路径的 unified diff 片段。该路径不在本次 diff 中则返回明确错误，不改去读整文件。
+- **`file_find`**：按仓库内 slash 路径做 glob 匹配，最多返回 50 条路径；超出则截断并注明。只返回路径列表。不跟随越界符号链接。
+- **`code_search`**：在选定快照上执行只读 `git grep`，查询串按 `git grep` 默认模式解释，最多返回 50 条 `路径:行号:文本`。空查询失败。不经过 shell，不执行任意命令。
+- **安全**：四个工具一律只读、限制在仓库根内、拒绝越界符号链接、只接受普通 UTF-8 文本。工具结果按不可信数据回灌，并做密钥脱敏。单次工具结果写入下一轮上下文前封顶 32 KiB，超长截断并注明。
+- **失败与多调用**：单次工具失败（路径不存在、越权、超限、非 UTF-8）把错误信息作为该次 tool result 回给模型，审查继续。同一轮多个 `tool_calls` 按模型给出的顺序全部执行后再进入下一轮。只有 provider 失败、超时或整组无法收束时，才按现有 review 失败路径处理。
+- **预算与并发**：每组超时仍等于 `provider.timeout_seconds`，按组独立计时。工具轮数触顶后，要求模型基于已收集上下文给出最终 findings，不把整次 review 仅因触顶判失败。并发继续使用 `review.concurrency`（默认 4），每组各自跑自己的多轮循环。
+- **缓存与续审**：缓存键纳入 agent 开关与工具协议版本。完整成功的 agent 审查结果仍可缓存。`--no-cache` / `STAI_NO_CACHE=1` 仍强制重审。`-resume` 仍按组续审；某一组完整结束后才记入 session；组内多轮中断后该组整组重跑。
+- **提示词**：第一阶段只更新审查提示词，明确允许并要求在非局部结论前使用上述工具。现有压缩版语言清单保持不动，不把 OCR 完整 `rule_docs` 灌进提示词。发往模型的仓库文本继续使用 `<untrusted_*>` 定界。
+- **契约**：`stai review` / `review-branch` 的命令与退出码、finding 的 `severity` / `location` / `message` / `suggested_fix` / `patch`、JSON 输出字段、通知与报告路径、SourceTree 动作参数均保持不变。可新增配置键，但不改这些既有契约。
+- **文档与验证**：实现时同步更新 `README.md`、`README.en.md`、`SECURITY.md` 与配置说明。完成后执行 `gofmt -l cmd internal`、`go vet ./...`、`go test -race -count=1 ./...`。
+
+### 范围外
+
+- 把 `ocr` 作为 `stai review` 的运行时后端，或要求用户安装 open-code-review。
+- OCR 亲和分组、LLM 语义分组、plan 阶段、LLM 结果过滤、重定位 / 反思模块、`--analysis`、SARIF、`ocr scan`。
+- 改动现有 `review.bundle` / `review.group_max_lines` 分组算法。
+- 给 `stai chat` 增加读文件、搜代码或多轮工具。
+- 让 `pre-commit` / `pre-push` 走 agent。
+- 新增 MCP 工具，或让任何 MCP 工具变为可写。
+- 工具写工作区、改暂存区、执行任意 shell、跟随越界符号链接。
+- 本阶段替换或扩写现有压缩语言清单为 OCR 完整规则库。
+- `split --apply`、`auto_apply`、非文本冲突处理。
+- 修改 mergetool、`apply-fixes`、SourceTree 动作矩阵或生成类命令的剪贴板 / 通知主路径。
+
+### 验收标准
+
+AC-1 默认 agent 与关闭开关  
+Proof: 单测证明 `review.agent` 默认 `true`，`agent = false` 时请求不携带 tools，审查仍返回既有 findings 契约。  
+QA: pass if 默认配置走工具循环；关闭后行为与本切片前的单轮审查一致。
+
+AC-2 工具与快照  
+Proof: 单测覆盖 index / `HEAD` / 指定 rev 三种快照；暂存审查读不到未暂存工作区内容；`review-branch` 读不到脏工作区内容；`-rev` 不回退到工作区。  
+QA: pass if 三种入口读到的是约定快照，而不是当前工作区的漂移内容。
+
+AC-3 四个只读工具  
+Proof: 单测覆盖 `file_read`（含行号范围与 2 MiB 上限）、`file_read_diff`（仅本次 diff 路径）、`file_find`（glob，最多 50 条）、`code_search`（`git grep`，最多 50 条，空查询失败）。  
+QA: pass if 四工具语义符合范围内条款，且实现不经过 shell。
+
+AC-4 安全红线  
+Proof: 单测覆盖仓库外路径、越界符号链接、非 UTF-8、非普通文件、结果脱敏与 32 KiB 回灌截断。  
+QA: pass if 越权读取失败，秘密不回灌给模型，超长结果被截断并注明。
+
+AC-5 回退与钩子  
+Proof: 单测覆盖 provider 拒绝 tools 时回退单轮并记日志；`pre-commit` / `pre-push` 严格模式仍走单轮；AI 失败不阻断。  
+QA: pass if 钩子路径不发起 tool calling，失败放行策略未改。
+
+AC-6 MCP  
+Proof: 单测覆盖 MCP 自取 staged / `base_ref` diff 时可走 agent；调用方传入自定义 `diff`（无论是否带 `repo_dir`）时回退单轮；四个 MCP 工具仍只读。  
+QA: pass if 自定义 diff 不触发仓库检索，MCP 零写入不变量保持。
+
+AC-7 缓存、续审与预算  
+Proof: 单测覆盖缓存键包含 agent 标志；`-resume` 只承认已完成组；`max_tool_rounds` 触顶后仍产出最终 findings；每组超时仍独立。  
+QA: pass if 旧缓存不会在 agent 开关变化后被误用，半组 tool trace 不可恢复。
+
+AC-8 契约与文档  
+Proof: 现有 review JSON / 文本解析测试继续通过；`README.md`、`README.en.md`、`SECURITY.md` 写明 agent 开关、工具边界与钩子仍单轮。  
+QA: pass if 既有 finding 字段与退出码未改，中英文文档与安全说明已同步。
+
+AC-9 工程验证  
+Proof: `gofmt -l cmd internal` 无输出，`go vet ./...` 通过，`go test -race -count=1 ./...` 通过。  
+QA: pass if 上述三条命令全部成功。
+
+### 后续切片（本切片不开始）
+
+亲和分组、LLM 语义分组、plan、结果过滤、重定位、`--analysis`、SARIF、`ocr scan`、完整语言规则库、`stai chat` 工具化。既有规划中的 `split --apply` → `auto_apply` → 非文本冲突处理仍留在本切片之后，顺序另定。
+
 ## 绑定切片 2026-12-05-B：交互式仓库对话 TUI（`stai chat`）与 Bubble Tea 升级
 
 - 产品：stai（默认命令 `stai` / `stai chat` 全屏 TUI、Charm Bubble Tea 引导向导、`--help` 富文本升级）
@@ -427,7 +522,7 @@ SourceTree 升级几乎不会影响我们；换用其他 Git GUI（Tower、Fork�
 | 决策点 | 结论 |
 | --- | --- |
 | 接入形态 | 外部伴侣工具：git 钩子 + SourceTree 自定义操作 + mergetool 包装 |
-| 交付顺序 | M1 commit 信息生成 → M2 提交前 review → M3-A/B/C 分支级辅助（PR 描述/标题、分支 review、stash 信息、文件解释、commit 拆分建议、changelog）→ 2026-11-12 文本冲突 mergetool → 2026-12-01 审查补丁 → 2026-12-05 安全脱敏、历史分析（`review -rev`/`explain -commit`/`why`/`squash-msg`）、PR 模板与三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）（均已交付）→ 后续：`split --apply` → `auto_apply` → 非文本冲突处理 |
+| 交付顺序 | M1 commit 信息生成 → M2 提交前 review → M3-A/B/C 分支级辅助（PR 描述/标题、分支 review、stash 信息、文件解释、commit 拆分建议、changelog）→ 2026-11-12 文本冲突 mergetool → 2026-12-01 审查补丁 → 2026-12-05 安全脱敏、历史分析（`review -rev`/`explain -commit`/`why`/`squash-msg`）、PR 模板与三个 MCP 只读工具（`generate_commit_message`、`generate_pr_description`、`explain_file`）→ 2026-12-22 review agent 工具调用第一阶段（均已交付）→ 后续：`split --apply` → `auto_apply` → 非文本冲突处理 |
 | AI 辅助输出交互 | 统一「生成并复制到剪贴板 + 系统通知」：commit、PR 描述/标题、stash 信息、文件解释、拆分建议、changelog 均通过剪贴板交付，不切换窗口焦点 |
 | review 增强 | 可选 `review.suggest_fixes` 为每条问题请求修改建议；strict 模式仍只阻断 high，AI 故障永不阻断 |
 | PR 描述与标题 | `stai pr` 一次模型调用同时产出标题+描述（F1 契约：剪贴板=标题行+正文整块，通知副标题=标题行，标题按 Conventional Commits 校验不合规重试）；`stai pr-title` 保留专用标题提示词，服务只需一行的场景（squash merge、PR 模板仓库） |

@@ -200,18 +200,23 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 	}
 	effectiveCfg := mcpLoadConfig(cfg, repoDir)
 
+	customDiff := len(bytes.TrimSpace([]byte(args.Diff))) > 0
 	diff := []byte(args.Diff)
-	if len(bytes.TrimSpace(diff)) == 0 {
+	snapshotKind, snapshotRev := "", ""
+	if !customDiff {
 		var err error
 		if args.BaseRef != "" {
 			if strings.HasPrefix(strings.TrimSpace(args.BaseRef), "-") {
 				return toolErrResp(req, "invalid base_ref: must not start with '-'")
 			}
 			diff, err = git.BranchDiffDirExclude(repoDir, args.BaseRef, effectiveCfg.Global.IgnorePatterns)
+			snapshotKind = "head"
 		} else if args.RepoDir != "" {
 			diff, err = git.StagedDiffDirExclude(repoDir, effectiveCfg.Global.IgnorePatterns)
+			snapshotKind = "index"
 		} else {
 			diff, err = git.StagedDiffDirExclude("", effectiveCfg.Global.IgnorePatterns)
+			snapshotKind = "index"
 		}
 		if err != nil {
 			return toolErrResp(req, err.Error())
@@ -221,7 +226,8 @@ func callReviewDiff(cfg config.Config, ctx context.Context, req mcpRequest, rawA
 		return toolErrResp(req, "no diff to review: pass diff text or a repo_dir with staged changes")
 	}
 
-	findings, err := generateReview(ctx, effectiveCfg, repoDir, diff, args.NoCache, args.NoValidateLocations, "")
+	agent := !customDiff && effectiveCfg.Review.Agent && snapshotKind != ""
+	findings, _, err := generateReviewDetailed(ctx, effectiveCfg, repoDir, diff, args.NoCache, args.NoValidateLocations, "", agent, snapshotKind, snapshotRev, nil)
 	return toolJSONResp(req, buildReviewJSONOutput(findings, err))
 }
 

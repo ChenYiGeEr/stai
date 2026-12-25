@@ -61,6 +61,10 @@ type ReviewParams struct {
 	RepoRoot          string                           // repository root directory (for cache/session HMAC)
 	Logf              func(format string, args ...any) // optional per-group progress log
 	OnProgress        func(completed, total int)       // optional progress callback invoked as groups finish
+	Agent             bool                             // multi-turn read-only tool loop; false keeps single-shot review
+	MaxToolRounds     int                              // max tool rounds per group; <= 0 uses 16 when Agent is on
+	SnapshotKind      string                           // index, head, or rev; required when Agent is true
+	SnapshotRev       string                           // tree revision when SnapshotKind is rev
 }
 
 // GenerateReview asks the model to review the staged diff and returns the
@@ -307,9 +311,10 @@ func (c *Client) reviewBaseSeed(p ReviewParams) int64 {
 	}
 	h := sha256.New()
 	h.Write(p.Diff)
-	fmt.Fprintf(h, "|%s|%s|%v|%v|%v|%s|%s|%v|%v|%s|%v",
+	fmt.Fprintf(h, "|%s|%s|%v|%v|%v|%s|%s|%v|%v|%s|%v|%v|%d|%s|%s|%d",
 		c.model, c.baseURL, c.Temperature, p.SuggestFixes, p.Strict,
-		strings.Join(p.Rules, "\x00"), c.effectiveLang(), p.Deterministic, p.Seed, ruleSetKey(p.RuleSets), p.Bundle)
+		strings.Join(p.Rules, "\x00"), c.effectiveLang(), p.Deterministic, p.Seed, ruleSetKey(p.RuleSets), p.Bundle,
+		p.Agent, p.MaxToolRounds, p.SnapshotKind, p.SnapshotRev, reviewToolProtocol)
 	var n uint32
 	sum := h.Sum(nil)
 	for i := 0; i < 4; i++ {
@@ -380,7 +385,7 @@ func groupRules(p ReviewParams, group []byte) []string {
 }
 
 func (c *Client) reviewCacheKey(p ReviewParams) string {
-	return MakeReviewCacheKey(p.Diff, c.model, c.baseURL, c.Temperature, p.Rules, p.SuggestFixes, p.Strict, c.effectiveLang(), p.Deterministic, p.Seed, p.GroupMaxLines, p.MaxChars, p.ValidateLocations, p.RuleSets, p.Bundle)
+	return MakeReviewCacheKeyAgent(p.Diff, c.model, c.baseURL, c.Temperature, p.Rules, p.SuggestFixes, p.Strict, c.effectiveLang(), p.Deterministic, p.Seed, p.GroupMaxLines, p.MaxChars, p.ValidateLocations, p.RuleSets, p.Bundle, p.Agent, p.MaxToolRounds, p.SnapshotKind, p.SnapshotRev)
 }
 
 func (c *Client) loadCachedReview(p ReviewParams, key string) []Finding {
@@ -560,6 +565,18 @@ func (c *Client) reviewGroup(ctx context.Context, p ReviewParams, group []byte, 
 	messages := []chatMessage{
 		{Role: "system", Content: sysPrompt},
 		{Role: "user", Content: fmt.Sprintf("%s%s%s\n\n%s%s", manifest, prefix, reviewUserLead(en), wrappedDiff, truncated)},
+	}
+
+	if c.reviewAgentEnabled(p) {
+		findings, err = c.reviewGroupAgent(ctx, p, group, allFiles, num, total, seed)
+		if err == nil {
+			return findings, nil
+		}
+		if err != errReviewToolsUnsupported {
+			return nil, err
+		}
+		// Fall through to the single-shot path for this group and the rest
+		// of the run (toolsUnsupported is already set).
 	}
 
 	raw, err := c.chat(ctx, messages, seed)

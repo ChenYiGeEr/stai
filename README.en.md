@@ -236,6 +236,7 @@ this run (exit code 1 on high-severity findings, scriptable).
 - `-resume <id>`: when a group fails, session progress is recorded in `.git/stai-review-sessions.jsonl` (7-day TTL) and the failure message shows an 8-char short ID; re-running with `-resume` reviews only the remaining groups;
 - `-no-cache`, `-no-validate-locations`: skip the cache / location validation for one run;
 - **Local secret scanning & redaction**: `[security] redact_secrets = true` by default — scans and redacts common credentials/private keys locally before sending text to the LLM, and emits deterministic `[HIGH]` findings whenever added diff lines contain hardcoded secrets.
+- **Read-only multi-turn review**: `review.agent = true` by default. `stai review` / `review-branch` / `review -rev` can call `file_read`, `file_read_diff`, `file_find`, and `code_search` on models that support OpenAI-compatible `tools`. Staged review reads the index, branch review reads `HEAD`, and `-rev` reads that commit tree — never the possibly dirty working tree. `review.agent = false` or a provider that rejects tools falls back to single-shot review. `pre-commit` / `pre-push` hooks always stay single-shot.
 
 ### Branch-level helpers (M3-A/B/C)
 
@@ -528,6 +529,8 @@ you want English menu items.
 | `review.cache` | `true` | `true`: enable `.git/stai-review-cache.jsonl` local result cache |
 | `review.validate_locations` | `true` | Validate that finding locations appear in this diff; drifted file/line findings are dropped. One-off off: `stai review -no-validate-locations` |
 | `review.bundle` | `true` | Smart bundling: related files (same dir, locale suffixes like `_en`/`_zh`, test/platform suffixes) go into the same review group first (inspired by open-code-review smart bundling) |
+| `review.agent` | `true` | Enable the read-only multi-turn tool loop for interactive review; `false` restores single-shot diff review. Hooks ignore this switch and stay single-shot |
+| `review.max_tool_rounds` | `16` | Max tool-calling rounds per review group; at the cap the model is asked for final findings from the context already collected |
 | `review.rules` | `[]` | Project-specific review rules appended verbatim to the review prompt |
 | `[[review.rule]]` | (none) | Path-scoped rules: `include`/`exclude` globs (slash-free patterns also match the base name); matching files get the block's rules on top of the global rules |
 | `review.base_url` / `review.api_key` / `review.model` | inherit `[provider]` | Review-only model overrides; lets review use a big model while gen stays on the fast local one |
@@ -610,7 +613,7 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
 
 `stai mcp` exposes four strictly **read-only** tools over stdio JSON-RPC (never modifying the worktree, index, or patch manifest; each loads the target repository's `.stai.toml` and applies local secret redaction) for MCP clients such as Claude Code or Cursor:
 
-- `review_diff`: review `diff` text or a `repo_dir` (staged changes, or branch changes with `base_ref`), with optional `no_cache` and `no_validate_locations`; returns `{complete, error, findings[]}`;
+- `review_diff`: review `diff` text or a `repo_dir` (staged changes, or branch changes with `base_ref`), with optional `no_cache` and `no_validate_locations`; returns `{complete, error, findings[]}`. The read-only tool loop runs only when the tool itself fetches the staged or `base_ref` diff; a caller-supplied `diff` stays single-shot;
 - `generate_commit_message`: generate a Conventional Commits message from `diff` or staged changes in `repo_dir`; returns `{message}`;
 - `generate_pr_description`: generate a PR title and markdown description from `diff` or branch changes in `repo_dir` (auto-discovering any repository PR template); returns `{title, body, template_path?}`;
 - `explain_file`: explain a single file inside `repo_dir` (strictly enforcing repo containment and symlink checks); returns `{file, explanation}`.
@@ -649,6 +652,9 @@ See [SECURITY.md](SECURITY.md) for the security design (config file permissions,
   archaeology (`stai why`), branch squash messages (`stai squash-msg`), and four
   read-only MCP tools (`review_diff`, `generate_commit_message`,
   `generate_pr_description`, `explain_file`).
+- **Review agent tool calling (phase 1)** (done): interactive review and
+  eligible MCP `review_diff` calls default to a four-tool read-only loop;
+  hooks stay single-shot.
 - **Upcoming slices** (approved order in [docs/design.md](docs/design.md)):
   `split --apply` → `auto_apply` → non-text conflict handling.
 

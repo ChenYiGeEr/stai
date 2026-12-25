@@ -178,6 +178,7 @@ message 文件去掉注释后仍为空时，`prepare-commit-msg` 生成说明并
 - `-resume <id>`：group 失败中断后，会话进度会记录在 `.git/stai-review-sessions.jsonl`（7 天 TTL），失败提示会给出 8 位短 ID，重跑时只审查剩余分组；
 - `-no-cache`、`-no-validate-locations`：单次跳过缓存 / 定位校验；
 - **本地密钥扫描与脱敏**：默认开启 `[security] redact_secrets = true`，发往 LLM 前本地脱敏 AWS/GitHub/OpenAI/Slack/私钥/数据库凭证等常见敏感串，并在审查 diff 新增行命中时直接产出确定性 `[HIGH]` 告警（无需依赖模型）。
+- **只读工具多轮审查**：默认 `review.agent = true`。`stai review` / `review-branch` / `review -rev` 在支持 OpenAI 兼容 `tools` 的模型上可调用 `file_read`、`file_read_diff`、`file_find`、`code_search`。暂存审查读 index，分支审查读 HEAD，`-rev` 读对应提交树，不回退到可能含未暂存改动的工作区。`review.agent = false` 或 provider 拒绝 tools 时回退单轮审查。`pre-commit` / `pre-push` 钩子始终单轮。
 
 ### 分支级辅助（M3-A/B/C）
 
@@ -431,6 +432,8 @@ path = "~/Library/Logs/stai.log"
 | `review.cache` | `true` | `true` 时启用 `.git/stai-review-cache.jsonl` 本地结果缓存 |
 | `review.validate_locations` | `true` | 校验 findings 的文件/行号确实出现在本次 diff 中，丢弃漂移的 location；单次关闭用 `stai review -no-validate-locations` |
 | `review.bundle` | `true` | 智能分块：同目录、本地化后缀（`_en`/`_zh`）、测试/平台后缀的相关文件优先分到同一审查组（借鉴 open-code-review 的 smart bundling） |
+| `review.agent` | `true` | 交互式审查启用只读工具多轮循环；`false` 时回到单轮 diff 审查。钩子不受此开关影响，始终单轮 |
+| `review.max_tool_rounds` | `16` | 每组审查最多工具轮数；触顶后要求模型基于已收集上下文给出最终 findings |
 | `review.rules` | `[]` | 项目附加审查规则，原样注入审查提示词 |
 | `[[review.rule]]` | （无） | 按路径追加规则：`include`/`exclude` 为 glob（无 `/` 时同时匹配文件名），命中的文件在全局 rules 之外额外收到该组 rules |
 | `review.base_url` / `review.api_key` / `review.model` | 继承 `[provider]` | review 专用模型覆盖，留空继承全局；可让 review 用大模型、gen 用本地快模型 |
@@ -512,7 +515,7 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
 
 `stai mcp` 以 stdio JSON-RPC 暴露 4 个严格**只读**工具（绝不修改工作区、暂存区或补丁清单，均自动加载目标仓库的 `.stai.toml` 并执行本地密钥脱敏），供 Claude Code、Cursor 等 MCP 客户端调用：
 
-- `review_diff`：审查 `diff` 文本或 `repo_dir`（暂存区或 `base_ref` 分支 diff），支持 `no_cache`、`no_validate_locations`，返回 `{complete, error, findings[]}`；
+- `review_diff`：审查 `diff` 文本或 `repo_dir`（暂存区或 `base_ref` 分支 diff），支持 `no_cache`、`no_validate_locations`，返回 `{complete, error, findings[]}`。仅当工具自己从仓库取出 staged / `base_ref` diff 时才可能走只读工具循环；调用方传入自定义 `diff` 时保持单轮；
 - `generate_commit_message`：从 `diff` 或 `repo_dir` 暂存改动生成 Conventional Commits 提交信息，返回 `{message}`；
 - `generate_pr_description`：从 `diff` 或 `repo_dir` 相对 `base_ref` 的分支改动生成 PR 标题与正文（自动按仓库 PR 模板填充），返回 `{title, body, template_path?}`；
 - `explain_file`：解释仓库内的单个文件（强制校验路径与符号链接不越出仓库根目录），返回 `{file, explanation}`。
@@ -536,6 +539,7 @@ docs/                设计说明（design.md）与切片验收记录（proofs/�
 - **审查补丁采纳**（已完成）：`stai review` / `stai review-branch` 产出可采纳统一 diff 预览与清单，
   `stai apply-fixes` 逐条检查与预览，仅在按 `a` 后写入工作区。
 - **安全、历史分析与只读 MCP 工具**（已完成）：发往 LLM 前的本地密钥脱敏与 review 确定性告警（`internal/redact`）、`stai pr` 仓库 PR 模板自动填充、`stai review -rev` / `stai explain -commit`（含 SourceTree 日志 `$SHA` 右键菜单）、`stai why` 代码考古、`stai squash-msg` 合入前 squash 信息生成，以及 4 个只读 MCP 工具（`review_diff`、`generate_commit_message`、`generate_pr_description`、`explain_file`）。
+- **review agent 工具调用（第一阶段）**（已完成）：交互式审查与符合条件的 MCP `review_diff` 默认启用四个只读工具的多轮循环；钩子仍单轮。
 - **后续切片**（规划顺序见 [docs/design.md](docs/design.md)）：`split --apply` → `auto_apply` → 非文本冲突处理。
 
 ## 变更记录与贡献

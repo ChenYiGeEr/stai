@@ -358,6 +358,10 @@ model = %q
 # validate_locations = true
 # 是否把相关文件(同目录/本地化后缀/测试文件等)优先分到同一审查组
 # bundle = true
+# 交互式审查是否启用只读工具多轮循环(钩子仍走单轮)
+# agent = true
+# 每组审查最多工具轮数,触顶后要求模型给出最终 findings
+# max_tool_rounds = 16
 # 项目自定义审查规则(字符串数组)
 # rules = []
 # 按路径追加规则;include 命中的文件在全局 rules 之外额外收到这些规则
@@ -502,6 +506,10 @@ model = %q
 # validate_locations = true
 # Bundle related files (same dir/locale suffix/test files) into one group
 # bundle = true
+# Enable the read-only multi-turn tool loop for interactive review (hooks stay single-shot)
+# agent = true
+# Max tool-calling rounds per review group before forcing a final answer
+# max_tool_rounds = 16
 # Project-specific review rules (array of strings)
 # rules = []
 # Path-scoped rules; matching files get these on top of the global rules

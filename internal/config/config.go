@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/ChenYiGeEr/stai/internal/git"
@@ -73,6 +74,8 @@ type Review struct {
 	Cache             bool     // cache review results keyed by diff+config
 	ValidateLocations bool     // drop findings whose file/line is outside the diff
 	Bundle            bool     // bundle related files into the same review group
+	Agent             bool     // multi-turn read-only tool review; false keeps the single-shot path
+	MaxToolRounds     int      // max tool-calling rounds per review group before forcing a final answer
 	Rules             []string // project-specific rules injected into the review prompt
 	// Optional provider overrides; empty fields inherit [provider]. Lets
 	// review use a stronger model than gen while gen stays on a fast one.
@@ -298,6 +301,8 @@ func Default() Config {
 			Cache:             true,
 			ValidateLocations: true,
 			Bundle:            true,
+			Agent:             true,
+			MaxToolRounds:     16,
 		},
 		Chat: Chat{
 			MaxHistory:      20,
@@ -439,6 +444,9 @@ func (cfg Config) validate() error {
 	if cfg.Review.Concurrency < 1 {
 		return errors.New("review.concurrency must be at least 1")
 	}
+	if cfg.Review.MaxToolRounds < 1 {
+		return errors.New("review.max_tool_rounds must be at least 1")
+	}
 	if cfg.PrePush.BaseRef == "" {
 		return errors.New("pre_push.base_ref must not be empty")
 	}
@@ -493,6 +501,14 @@ func applyEnv(cfg *Config) {
 	}
 	if v := os.Getenv("STAI_REVIEW_BUNDLE"); v != "" {
 		cfg.Review.Bundle = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("STAI_REVIEW_AGENT"); v != "" {
+		cfg.Review.Agent = v == "1" || strings.EqualFold(v, "true")
+	}
+	if v := os.Getenv("STAI_REVIEW_MAX_TOOL_ROUNDS"); v != "" {
+		if n, err := strconv.Atoi(strings.TrimSpace(v)); err == nil {
+			cfg.Review.MaxToolRounds = n
+		}
 	}
 	if v := os.Getenv("STAI_REDACT_SECRETS"); v != "" {
 		cfg.Security.RedactSecrets = v == "1" || strings.EqualFold(v, "true")

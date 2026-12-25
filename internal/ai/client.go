@@ -72,6 +72,7 @@ type Client struct {
 	RedactSecrets       bool                             // redact detected credentials before sending prompts to the provider
 	RedactAllowPatterns []string                         // regex patterns for allowed test/placeholder secrets
 	seedWarnOnce        sync.Once                        // warns once per run if the provider ignores seed
+	toolsUnsupported    atomic.Bool                      // set after the provider rejects tools; later groups skip the agent loop
 	httpMaxRetries      int                              // transient HTTP retries (default defaultHTTPMaxRetries)
 	retryBaseDelay      time.Duration                    // base backoff delay (default defaultRetryBaseDelay)
 	promptTokens        atomic.Int64
@@ -149,8 +150,32 @@ func (c *Client) isEnglish() bool {
 }
 
 type chatMessage struct {
-	Role    string `json:"role"`
-	Content string `json:"content"`
+	Role       string     `json:"role"`
+	Content    string     `json:"content"`
+	ToolCalls  []toolCall `json:"tool_calls,omitempty"`
+	ToolCallID string     `json:"tool_call_id,omitempty"`
+}
+
+type toolCall struct {
+	ID       string           `json:"id"`
+	Type     string           `json:"type"`
+	Function toolCallFunction `json:"function"`
+}
+
+type toolCallFunction struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+type toolDef struct {
+	Type     string       `json:"type"`
+	Function toolFunction `json:"function"`
+}
+
+type toolFunction struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Parameters  json.RawMessage `json:"parameters"`
 }
 
 type chatRequest struct {
@@ -160,6 +185,7 @@ type chatRequest struct {
 	Stream          bool          `json:"stream"`
 	Seed            *int64        `json:"seed,omitempty"`
 	ReasoningEffort string        `json:"reasoning_effort,omitempty"`
+	Tools           []toolDef     `json:"tools,omitempty"`
 }
 
 func (c *Client) apiReasoningEffort() string {
@@ -204,7 +230,7 @@ func (c *Client) sanitizeMessages(messages []chatMessage) []chatMessage {
 	out := make([]chatMessage, len(messages))
 	total := 0
 	for i, m := range messages {
-		if m.Role == "user" {
+		if m.Role == "user" || m.Role == "tool" {
 			red, n := redact.RedactText(m.Content, opts)
 			m.Content = red
 			total += n
@@ -218,6 +244,20 @@ func (c *Client) sanitizeMessages(messages []chatMessage) []chatMessage {
 }
 
 func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) (string, error) {
+	msg, err := c.chatTurn(ctx, messages, seed, nil)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(msg.Content) == "" {
+		return "", fmt.Errorf("provider returned an empty completion")
+	}
+	return msg.Content, nil
+}
+
+// chatTurn sends one non-streaming completion and returns the assistant
+// message, including tool_calls when the provider used tools. Empty content
+// is allowed when tool_calls are present.
+func (c *Client) chatTurn(ctx context.Context, messages []chatMessage, seed *int64, tools []toolDef) (chatMessage, error) {
 	messages = c.sanitizeMessages(messages)
 	body, err := json.Marshal(chatRequest{
 		Model:           c.model,
@@ -226,9 +266,10 @@ func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) 
 		Stream:          false,
 		Seed:            seed,
 		ReasoningEffort: c.apiReasoningEffort(),
+		Tools:           tools,
 	})
 	if err != nil {
-		return "", err
+		return chatMessage{}, err
 	}
 
 	maxRetries := c.httpMaxRetries
@@ -246,7 +287,7 @@ func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) 
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
 			c.baseURL+"/chat/completions", bytes.NewReader(body))
 		if err != nil {
-			return "", err
+			return chatMessage{}, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "stai/1.0")
@@ -264,17 +305,17 @@ func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) 
 					c.Logf("ai http retry attempt=%d/%d err=%v wait=%s", attempt+1, maxRetries, err, wait.Round(time.Millisecond))
 				}
 				if serr := sleepContext(ctx, wait); serr != nil {
-					return "", lastErr
+					return chatMessage{}, lastErr
 				}
 				continue
 			}
-			return "", lastErr
+			return chatMessage{}, lastErr
 		}
 
 		respData, rerr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		resp.Body.Close()
 		if rerr != nil {
-			return "", rerr
+			return chatMessage{}, rerr
 		}
 		if resp.StatusCode == http.StatusOK {
 			data = respData
@@ -288,31 +329,52 @@ func (c *Client) chat(ctx context.Context, messages []chatMessage, seed *int64) 
 				c.Logf("ai http retry attempt=%d/%d status=%d wait=%s", attempt+1, maxRetries, resp.StatusCode, wait.Round(time.Millisecond))
 			}
 			if serr := sleepContext(ctx, wait); serr != nil {
-				return "", lastErr
+				return chatMessage{}, lastErr
 			}
 			continue
 		}
-		return "", lastErr
+		return chatMessage{}, lastErr
 	}
 	if lastErr != nil {
-		return "", lastErr
+		return chatMessage{}, lastErr
 	}
 
 	var out chatResponse
 	if err := json.Unmarshal(data, &out); err != nil {
-		return "", fmt.Errorf("decoding provider response: %w", err)
+		return chatMessage{}, fmt.Errorf("decoding provider response: %w", err)
 	}
 	if out.Error != nil && out.Error.Message != "" {
-		return "", fmt.Errorf("provider error: %s", out.Error.Message)
+		return chatMessage{}, fmt.Errorf("provider error: %s", out.Error.Message)
 	}
 	c.recordUsage(out.Usage)
 	if seed != nil && *seed != 0 && out.Seed == 0 {
 		c.warnSeedIgnored()
 	}
-	if len(out.Choices) == 0 || strings.TrimSpace(out.Choices[0].Message.Content) == "" {
-		return "", fmt.Errorf("provider returned an empty completion")
+	if len(out.Choices) == 0 {
+		return chatMessage{}, fmt.Errorf("provider returned an empty completion")
 	}
-	return out.Choices[0].Message.Content, nil
+	msg := out.Choices[0].Message
+	if strings.TrimSpace(msg.Content) == "" && len(msg.ToolCalls) == 0 {
+		return chatMessage{}, fmt.Errorf("provider returned an empty completion")
+	}
+	return msg, nil
+}
+
+func isToolsUnsupported(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	if !strings.Contains(s, "tool") && !strings.Contains(s, "function") {
+		return false
+	}
+	return strings.Contains(s, "not support") ||
+		strings.Contains(s, "unsupported") ||
+		strings.Contains(s, "unknown") ||
+		strings.Contains(s, "unrecognized") ||
+		strings.Contains(s, "invalid") ||
+		strings.Contains(s, "does not") ||
+		strings.Contains(s, "not allowed")
 }
 
 func isRetryableStatus(code int) bool {
